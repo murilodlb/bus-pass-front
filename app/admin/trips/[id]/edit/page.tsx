@@ -26,7 +26,7 @@ const EditTrip = () => {
         loadTrip();
     }, [params.id]);
 
-    if (isLoading) return <p className="text-white p-5">Carregando dados da viagem...</p>;
+    if (isLoading) return <p className="text-body p-5">Carregando dados da viagem...</p>;
     
     return (
         <div className="p-3">
