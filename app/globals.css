@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
     /* Cores de Marca (Amarelo) */
@@ -6,32 +7,44 @@
     --color-brand-medium: #EAB308;
     --color-brand-strong: #CA8A04;
     /* Texto escuro para contraste no fundo amarelo */
-    --color-brand-text: #0F172A; 
+    --color-brand-text: #0F172A;
 
-    /* Cores Neutras */
-    --color-neutral-primary: #0F172A;
-    --color-neutral-secondary-low: #1E293B;
-    --color-neutral-secondary-medium: #334155;
+    /* Cores Neutras (Tema Claro padrão) */
+    --color-neutral-primary: #F8FAFC;
+    --color-neutral-primary-soft: #FFFFFF;
+    --color-neutral-secondary-low: #F1F5F9;
+    --color-neutral-secondary-medium: #E2E8F0;
+    --color-neutral-tertiary: #CBD5E1;
+
+    /* Bordas semânticas */
+    --color-default: #E2E8F0;
+    --color-default-medium: #CBD5E1;
+
+    /* Superfícies de navegação (cards) */
+    --color-nav-card: #E2E8F0;
+    --color-nav-card-hover: #CBD5E1;
 
     /* Cores de Ação */
-    --color-action-delete: #4338ca; 
+    --color-action-delete: #4338ca;
     --color-action-delete-strong: #3730a3;
+    --color-danger: #DC2626;
+    --color-danger-medium: #FCA5A5;
 
     /* Cores para Status */
-    --color-status-approved: #10B981;
-    --color-status-pending: #F59E0B;
-    --color-status-rejected: #EF4444;
+    --color-status-approved: #059669;
+    --color-status-pending: #D97706;
+    --color-status-rejected: #DC2626;
 
     /* Tipografia */
-    --color-heading: #F8FAFC;
-    --color-body: #94A3B8;
+    --color-heading: #0F172A;
+    --color-body: #475569;
 
     /* Fonte */
     --font-sans: Arial, Helvetica, sans-serif;
 
     /* Bordas e Sombras */
     --radius-base: 12px;
-    --border-default: 1px solid var(--color-neutral-secondary-medium);
+    --border-default: 1px solid var(--color-default);
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.05);
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1);
     --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
@@ -40,6 +53,25 @@
 }
 
 @layer base {
+    .dark {
+        --color-neutral-primary: #0F172A;
+        --color-neutral-primary-soft: #1E293B;
+        --color-neutral-secondary-low: #1E293B;
+        --color-neutral-secondary-medium: #334155;
+        --color-neutral-tertiary: #475569;
+        --color-default: #334155;
+        --color-default-medium: #475569;
+        --color-nav-card: #334155;
+        --color-nav-card-hover: #475569;
+        --color-danger: #EF4444;
+        --color-danger-medium: #991B1B;
+        --color-status-approved: #10B981;
+        --color-status-pending: #F59E0B;
+        --color-status-rejected: #EF4444;
+        --color-heading: #F8FAFC;
+        --color-body: #94A3B8;
+    }
+
     body {
         background-color: var(--color-neutral-primary);
         color: var(--color-heading);

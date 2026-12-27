@@ -2,19 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import ThemeToggle from "@/components/ThemeToggle";
+import { isNavItemActive, SIDEBAR_NAV_ITEMS } from "@/lib/navigation";
 
 const Sidebar = () => {
     const [isOpen, setIsOpen] = useState(false);
     const sidebarRef = useRef<HTMLDivElement>(null);
-
-    const menuItems = [
-        { name: 'Início', to: '/home' },
-        { name: 'Viagens', to: '/trips' },
-        { name: 'Documentos', to: '/documents' },
-        { name: 'Perfil', to: '/user' },
-        { name: 'Sobre a página', to: '/' },
-        { name: 'Administração', to: '/admin' },
-    ];
+    const pathname = usePathname();
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
@@ -33,29 +28,58 @@ const Sidebar = () => {
     return (
         <div
             ref={sidebarRef}
-            className={`${isOpen ? 'w-64' : 'w-14 overflow-hidden '} fixed top-0 left-0 h-full z-50 bg-gray-800 text-white p-4 transition-all duration-200`}
+            className={`${isOpen ? "w-72 p-4" : "w-14 px-2 py-4"} fixed top-0 left-0 h-full z-50 bg-neutral-primary-soft text-heading border-r border-default shadow-sm transition-all duration-200 flex flex-col overflow-y-auto overflow-x-hidden`}
         >
-            <button onClick={() => setIsOpen(!isOpen)}>
-                <svg viewBox="0 0 24 24" fill="currentColor" className="size-6">
-                    <path fillRule="evenodd" d="M3 6.75A.75.75 0 0 1 3.75 6h16.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 6.75ZM3 12a.75.75 0 0 1 .75-.75h16.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 12Zm0 5.25a.75.75 0 0 1 .75-.75h16.5a.75.75 0 0 1 0 1.5H3.75a.75.75 0 0 1-.75-.75Z" clipRule="evenodd" />
+            <button
+                type="button"
+                onClick={() => setIsOpen(!isOpen)}
+                aria-label="Alternar menu lateral"
+                aria-expanded={isOpen}
+                className={`${isOpen ? "w-11" : "w-full"} min-h-11 rounded-base border border-default-medium bg-nav-card hover:bg-nav-card-hover text-heading shadow-xs transition-colors cursor-pointer flex items-center justify-center shrink-0`}
+            >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="size-6" aria-hidden="true">
+                    <path
+                        fillRule="evenodd"
+                        d="M3 6.75A.75.75 0 0 1 3.75 6h16.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 6.75ZM3 12a.75.75 0 0 1 .75-.75h16.5a.75.75 0 0 1 0 1.5H3.75A.75.75 0 0 1 3 12Zm0 5.25a.75.75 0 0 1 .75-.75h16.5a.75.75 0 0 1 0 1.5H3.75a.75.75 0 0 1-.75-.75Z"
+                        clipRule="evenodd"
+                    />
                 </svg>
             </button>
-            <h2 className="text-2xl font-bold mb-4 whitespace-nowrap">
-                <img src="/bus-pass-logo.png" alt="Bus Pass Logo" className="inline-block w-6 h-3 mr-2"/>
-                <br />
-                {isOpen && 'Bus Pass'}
+
+            <h2 className={`text-2xl font-bold my-4 whitespace-nowrap flex items-center gap-2 ${isOpen ? "justify-start" : "justify-center"}`}>
+                <img src="/bus-pass-logo.png" alt="Bus Pass Logo" className="inline-block w-6 h-3 shrink-0" />
+                {isOpen && <span>Bus Pass</span>}
             </h2>
-            <ul>
-                {menuItems.map((item, index) => (
-                    <li key={index} className="mb-3" onClick={() => setIsOpen(false)}>
-                        <Link href={item.to} className="hover:underline">
-                            <span className={`${isOpen ? 'visible opacity-100 duration-150' : 'invisible opacity-0 duration-0'} transition-all`}>{item.name}</span>
-                        </Link>
-                    </li>
-                ))}
-            </ul>
+
+            <nav aria-label="Navegação principal" className={isOpen ? "mt-2 block" : "hidden"}>
+                <ul className="flex flex-col gap-2.5">
+                    {SIDEBAR_NAV_ITEMS.map((item) => {
+                        const active = isNavItemActive(pathname, item.to);
+                        return (
+                            <li key={item.to}>
+                                <Link
+                                    href={item.to}
+                                    onClick={() => setIsOpen(false)}
+                                    aria-current={active ? "page" : undefined}
+                                    className={`flex items-center w-full min-h-12 px-4 py-3 rounded-base border text-lg leading-6 shadow-xs transition-colors ${
+                                        active
+                                            ? "bg-brand hover:bg-brand-strong text-brand-text border-brand-strong font-bold"
+                                            : "bg-nav-card hover:bg-nav-card-hover text-heading border-default-medium font-medium"
+                                    }`}
+                                >
+                                    {item.name}
+                                </Link>
+                            </li>
+                        );
+                    })}
+                </ul>
+            </nav>
+
+            <div className="mt-auto pt-4 border-t border-default">
+                <ThemeToggle compact={!isOpen} />
+            </div>
         </div>
     );
-}
+};
 
 export default Sidebar;
