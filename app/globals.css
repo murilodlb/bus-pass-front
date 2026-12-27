@@ -24,6 +24,11 @@
     --color-nav-card: #E2E8F0;
     --color-nav-card-hover: #CBD5E1;
 
+    /* Hero da landing page (independentes de tema para legibilidade sobre a foto) */
+    --color-hero-scrim: #0F172A;
+    --color-hero-fg: #FFFFFF;
+    --color-hero-fg-muted: #E2E8F0;
+
     /* Cores de Ação */
     --color-action-delete: #4338ca;
     --color-action-delete-strong: #3730a3;

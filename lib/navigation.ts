@@ -8,9 +8,15 @@ export const SIDEBAR_NAV_ITEMS: readonly NavItem[] = [
     { name: "Viagens", to: "/trips" },
     { name: "Documentos", to: "/documents" },
     { name: "Perfil", to: "/user" },
-    { name: "Sobre a página", to: "/" },
+    { name: "Sobre", to: "/about" },
     { name: "Administração", to: "/admin" },
 ];
+
+export const PUBLIC_ROUTES: readonly string[] = ["/", "/login", "/user/sign-up"];
+
+export function isPublicRoute(pathname: string | null | undefined): boolean {
+    return !!pathname && PUBLIC_ROUTES.includes(pathname);
+}
 
 export function isNavItemActive(pathname: string | null | undefined, itemTo: string): boolean {
     if (!pathname) {
