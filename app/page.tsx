@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import BrandLogo from "@/components/BrandLogo";
 import { LANDING_HIGHLIGHTS, LANDING_NAV_LINKS } from "@/lib/landing";
 import { HighlightIcon } from "@/types/landing";
 
@@ -89,29 +90,7 @@ export default function LandingPage() {
             />
 
             <header className="relative z-10 flex items-center justify-between px-5 py-4 md:px-10 md:py-6">
-                <Link
-                    href="/"
-                    aria-label="BusPass, página inicial"
-                    className="inline-flex items-center gap-2 text-2xl font-bold tracking-tight text-hero-fg focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium rounded-base"
-                >
-                    <svg
-                        className="size-7 text-brand shrink-0"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={1.8}
-                        aria-hidden="true"
-                    >
-                        <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10M4 16h16M4 16v2a1 1 0 0 0 1 1h1.5a1 1 0 0 0 1-1v-2m12.5 0v2a1 1 0 0 1-1 1H17.5a1 1 0 0 1-1-1v-2M4 11h16M8 14h.01M16 14h.01"
-                        />
-                    </svg>
-                    <span>
-                        Bus<span className="text-brand">Pass</span>
-                    </span>
-                </Link>
+                <BrandLogo href="/" surface="hero" size="lg" />
 
                 <nav aria-label="Navegação pública" className="flex items-center gap-2 sm:gap-4">
                     {LANDING_NAV_LINKS.map((link) => (

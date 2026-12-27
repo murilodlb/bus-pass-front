@@ -73,3 +73,11 @@ test("globals.css compiles --color-nav-card and --color-nav-card-hover for light
     assert.match(out, /\.dark\s*\{[^}]*--color-nav-card:\s*#334155/);
     assert.match(out, /\.dark\s*\{[^}]*--color-nav-card-hover:\s*#475569/);
 });
+
+test("Sidebar toggle button stays capped at max-w-11 while closing", () => {
+    const source = fs.readFileSync("components/Sidebar.tsx", "utf8");
+
+    assert.doesNotMatch(source, /isOpen\s*\?\s*"w-11"\s*:\s*"w-full"/);
+    assert.match(source, /className="w-full max-w-11 min-h-11/);
+    assert.match(source, /isOpen\s*\?\s*"justify-start"\s*:\s*"w-full max-w-11 justify-center"/);
+});

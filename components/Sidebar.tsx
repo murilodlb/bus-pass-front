@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
+import BrandLogo from "@/components/BrandLogo";
 import { isNavItemActive, SIDEBAR_NAV_ITEMS } from "@/lib/navigation";
 
 const Sidebar = () => {
@@ -35,7 +36,7 @@ const Sidebar = () => {
                 onClick={() => setIsOpen(!isOpen)}
                 aria-label="Alternar menu lateral"
                 aria-expanded={isOpen}
-                className={`${isOpen ? "w-11" : "w-full"} min-h-11 rounded-base border border-default-medium bg-nav-card hover:bg-nav-card-hover text-heading shadow-xs transition-colors cursor-pointer flex items-center justify-center shrink-0`}
+                className="w-full max-w-11 min-h-11 rounded-base border border-default-medium bg-nav-card hover:bg-nav-card-hover text-heading shadow-xs transition-colors cursor-pointer flex items-center justify-center shrink-0"
             >
                 <svg viewBox="0 0 24 24" fill="currentColor" className="size-6" aria-hidden="true">
                     <path
@@ -46,10 +47,15 @@ const Sidebar = () => {
                 </svg>
             </button>
 
-            <h2 className={`text-2xl font-bold my-4 whitespace-nowrap flex items-center gap-2 ${isOpen ? "justify-start" : "justify-center"}`}>
-                <img src="/bus-pass-logo.png" alt="Bus Pass Logo" className="inline-block w-6 h-3 shrink-0" />
-                {isOpen && <span>Bus Pass</span>}
-            </h2>
+            <div className={`my-4 flex items-center shrink-0 ${isOpen ? "justify-start" : "w-full max-w-11 justify-center"}`}>
+                <BrandLogo
+                    href="/home"
+                    surface="theme"
+                    size="md"
+                    showText={isOpen}
+                    onClick={() => setIsOpen(false)}
+                />
+            </div>
 
             <nav aria-label="Navegação principal" className={isOpen ? "mt-2 block" : "hidden"}>
                 <ul className="flex flex-col gap-2.5">

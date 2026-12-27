@@ -80,7 +80,7 @@ test("LandingPage renders header links, single h1, hero CTAs, and 3 highlights",
         "Como funciona",
         "Entrar",
         "Transporte Escolar Digital",
-        "Seu passe escolar sem filas e na palma da mão.",
+        "Seu passe escolar na palma da mão.",
     ]) {
         assert.ok(html.includes(copy), `Missing landing copy: ${copy}`);
     }
@@ -107,6 +107,8 @@ test("LandingPage uses theme-independent hero tokens and avoids flipping tokens"
     assert.doesNotMatch(html, /text-body/);
     assert.doesNotMatch(html, /nav-card/);
 
+    assert.match(html, /aria-label="BusPass, página inicial"/);
+    assert.match(html, /M4 16V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10/);
     assert.match(html, /<main[^>]*bg-hero-scrim/);
     assert.match(html, /from-hero-scrim/);
     assert.match(html, /text-hero-fg/);
@@ -133,8 +135,8 @@ test("globals.css compiles static hero tokens outside .dark and gradient utiliti
     const out = result.css.toLowerCase();
 
     assert.match(out, /--color-hero-scrim:\s*#0f172a/);
-    assert.match(out, /--color-hero-fg:\s*#f8fafc/);
-    assert.match(out, /--color-hero-fg-muted:\s*#cbd5e1/);
+    assert.match(out, /--color-hero-fg:\s*#ffffff/);
+    assert.match(out, /--color-hero-fg-muted:\s*#e2e8f0/);
 
     const darkMatch = out.match(/\.dark\s*\{([^}]*)\}/);
     assert.ok(darkMatch, "Expected .dark block in compiled CSS");
