@@ -3,11 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { createJiti } from "jiti";
+import { createTestJiti, renderWithNavigation } from "./helpers/render.mjs";
 
-globalThis.React = React;
-
-const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, jsx: true });
+const jiti = createTestJiti(import.meta.url);
 const {
     INITIAL_ADMIN_DOCUMENTS,
     INSTITUTION_SHIFT_DEMAND,
@@ -541,4 +539,82 @@ test("all /admin/trips/** pages use breadcrumbs to /admin, avoid duplicate BackB
     assert.match(editSource, /finally/);
     assert.match(editSource, /isSubmitting/);
     assert.match(editSource, /role="alert"/);
+});
+
+const AdminTripsPageModule = await jiti.import("../app/admin/trips/page.tsx");
+const AdminTripsPage = AdminTripsPageModule.default ?? AdminTripsPageModule;
+const AdminNewTripPageModule = await jiti.import("../app/admin/trips/new/page.tsx");
+const AdminNewTripPage = AdminNewTripPageModule.default ?? AdminNewTripPageModule;
+const AdminTripDetailPageModule = await jiti.import("../app/admin/trips/[id]/page.tsx");
+const AdminTripDetailPage = AdminTripDetailPageModule.default ?? AdminTripDetailPageModule;
+const AdminEditTripPageModule = await jiti.import("../app/admin/trips/[id]/edit/page.tsx");
+const AdminEditTripPage = AdminEditTripPageModule.default ?? AdminEditTripPageModule;
+
+test("AdminTripsPage renders breadcrumbs, heading, SearchInput, and a single Nova Viagem link", () => {
+    const html = renderWithNavigation(React.createElement(AdminTripsPage), {
+        pathname: "/admin/trips",
+    });
+
+    assert.match(html, /<nav[^>]*aria-label="Navegação estrutural"[^>]*>[\s\S]*?href="\/admin"/);
+    assert.match(html, /<h1[^>]*>Gerenciar Viagens<\/h1>/);
+    assert.match(html, /placeholder="Pesquisar viagens"/);
+    assert.match(html, /<a[^>]*href="\/admin\/trips\/new"[^>]*>[\s\S]*?Nova Viagem[\s\S]*?<\/a>/);
+    assert.equal((html.match(/Nova Viagem/g) ?? []).length, 1);
+});
+
+test("AdminNewTripPage renders breadcrumbs, heading, all 5 TripForm fields, and Cadastrar Viagem CTA", () => {
+    const html = renderWithNavigation(React.createElement(AdminNewTripPage), {
+        pathname: "/admin/trips/new",
+    });
+
+    assert.match(html, /<nav[^>]*aria-label="Navegação estrutural"[^>]*>[\s\S]*?href="\/admin"[\s\S]*?href="\/admin\/trips"/);
+    assert.match(html, /<h1[^>]*>Cadastrar Nova Viagem<\/h1>/);
+    assert.ok(html.includes("Origem"));
+    assert.ok(html.includes("Destino"));
+    assert.ok(html.includes("Horário de saída"));
+    assert.ok(html.includes("Tipo"));
+    assert.ok(html.includes("Detalhes"));
+    assert.ok(html.includes("Cadastrar Viagem"));
+});
+
+test("AdminTripDetailPage renders details + Editar Viagem link for valid id and alert card for invalid id", () => {
+    const validHtml = renderWithNavigation(React.createElement(AdminTripDetailPage), {
+        pathname: "/admin/trips/15",
+        params: { id: "15" },
+    });
+
+    assert.match(validHtml, /<h1[^>]*>Detalhes da Viagem<\/h1>/);
+    assert.match(validHtml, /<a[^>]*href="\/admin\/trips\/15\/edit"[^>]*>[\s\S]*?Editar Viagem[\s\S]*?<\/a>/);
+    assert.ok(validHtml.includes("Origem:"));
+    assert.ok(validHtml.includes("Destino:"));
+
+    const invalidHtml = renderWithNavigation(React.createElement(AdminTripDetailPage), {
+        pathname: "/admin/trips/invalido",
+        params: { id: "invalido" },
+    });
+
+    assert.match(invalidHtml, /role="alert"/);
+    assert.match(invalidHtml, /<h1[^>]*>Viagem inválida<\/h1>/);
+    assert.match(invalidHtml, /<a[^>]*href="\/admin\/trips"[^>]*>Voltar para Viagens<\/a>/);
+});
+
+test("AdminEditTripPage renders LoadingSpinner for valid id and alert card without retry for invalid id", () => {
+    const validHtml = renderWithNavigation(React.createElement(AdminEditTripPage), {
+        pathname: "/admin/trips/15/edit",
+        params: { id: "15" },
+    });
+
+    assert.match(validHtml, /<nav[^>]*aria-label="Navegação estrutural"[^>]*>[\s\S]*?href="\/admin"[\s\S]*?href="\/admin\/trips"/);
+    assert.match(validHtml, /role="status"/);
+
+    const invalidHtml = renderWithNavigation(React.createElement(AdminEditTripPage), {
+        pathname: "/admin/trips/-3/edit",
+        params: { id: "-3" },
+    });
+
+    assert.match(invalidHtml, /role="alert"/);
+    assert.match(invalidHtml, /<h1[^>]*>Erro ao abrir viagem<\/h1>/);
+    assert.ok(invalidHtml.includes("O identificador informado para esta viagem não é válido."));
+    assert.match(invalidHtml, /<a[^>]*href="\/admin\/trips"[^>]*>Voltar para Viagens<\/a>/);
+    assert.ok(!invalidHtml.includes("Tentar novamente"));
 });

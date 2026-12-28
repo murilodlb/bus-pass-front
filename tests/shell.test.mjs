@@ -2,22 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { createJiti } from "jiti";
+import { createTestJiti, renderWithNavigation } from "./helpers/render.mjs";
 
-const mockRouter = {
-    back() {},
-    forward() {},
-    refresh() {},
-    push() {},
-    replace() {},
-    prefetch() {},
-};
-
-globalThis.React = React;
-
-const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, jsx: true });
+const jiti = createTestJiti(import.meta.url);
 const { ShellFrame } = await jiti.import("../components/AppShell.tsx");
 const SidebarModule = await jiti.import("../components/Sidebar.tsx");
 const Sidebar = SidebarModule.default ?? SidebarModule;
@@ -90,12 +77,8 @@ test("ShellFrame renders Sidebar, BackButton, ml-14 root, and main.flex-1.p-4 on
 });
 
 test("login and sign-up stubs wrap content in <main className='min-h-screen ...'>", () => {
-    const loginHtml = renderToStaticMarkup(
-        React.createElement(AppRouterContext.Provider, { value: mockRouter }, React.createElement(LoginPage))
-    );
-    const signUpHtml = renderToStaticMarkup(
-        React.createElement(AppRouterContext.Provider, { value: mockRouter }, React.createElement(SignUpPage))
-    );
+    const loginHtml = renderWithNavigation(React.createElement(LoginPage), { pathname: "/login" });
+    const signUpHtml = renderWithNavigation(React.createElement(SignUpPage), { pathname: "/user/sign-up" });
 
     assert.match(loginHtml, /<main[^>]*min-h-screen/);
     assert.match(signUpHtml, /<main[^>]*min-h-screen/);

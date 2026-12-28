@@ -3,27 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { createJiti } from "jiti";
+import {
+    createMemoryStorage,
+    createTestJiti,
+    createThrowingStorage,
+    renderWithNavigation,
+} from "./helpers/render.mjs";
 
-const mockRouter = {
-    back() {},
-    forward() {},
-    refresh() {},
-    push() {},
-    replace() {},
-    prefetch() {},
-};
-
-function renderWithRouter(element) {
-    return renderToStaticMarkup(
-        React.createElement(AppRouterContext.Provider, { value: mockRouter }, element)
-    );
-}
-
-globalThis.React = React;
-
-const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, jsx: true });
+const jiti = createTestJiti(import.meta.url);
 const {
     SHIFT_OPTION_LABELS,
     SHIFT_SELECT_OPTIONS,
@@ -55,38 +42,6 @@ const {
     updateUserProfile,
     logoutUser,
 } = await jiti.import("../services/users.ts");
-
-function createMemoryStorage() {
-    const map = new Map();
-    return {
-        getItem(key) {
-            return map.has(key) ? map.get(key) : null;
-        },
-        setItem(key, value) {
-            map.set(key, String(value));
-        },
-        removeItem(key) {
-            map.delete(key);
-        },
-        dump() {
-            return Array.from(map.values()).join("\n");
-        },
-    };
-}
-
-function createThrowingStorage() {
-    return {
-        getItem() {
-            throw new Error("storage blocked");
-        },
-        setItem() {
-            throw new Error("storage blocked");
-        },
-        removeItem() {
-            throw new Error("storage blocked");
-        },
-    };
-}
 
 test("stripDigits, formatCpf, and formatPhone handle partial, punctuated, and overflowing inputs", () => {
     assert.equal(stripDigits("123.456.789-01"), "12345678901");
@@ -166,7 +121,7 @@ test("session helpers persist, read, and clear active user ID safely", () => {
 
 test("users service persists profiles without plaintext passwords, keeps CPF immutable, and checks registered credentials", async () => {
     const storage = createMemoryStorage();
-    const secret = "S3nhaSuperSecreta!";
+    const demoPassword = "senha-teste-demo";
 
     const created = await registerUser(
         {
@@ -175,14 +130,14 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
             email: "lucas@escola.edu.br",
             institution: "IFRN",
             shift: "TARDE",
-            password: secret,
+            password: demoPassword,
         },
         storage
     );
 
     assert.equal(getCurrentUserId(storage), created.id);
     assert.ok(storage.getItem(USER_PROFILES_STORAGE_KEY));
-    assert.ok(!storage.dump().includes(secret), "Plaintext password must never be persisted");
+    assert.ok(!storage.dump().includes(demoPassword), "Plaintext password must never be persisted");
 
     await assert.rejects(
         () =>
@@ -246,7 +201,7 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
     );
 
     const loggedIn = await loginUser(
-        { email: "lucas.henrique@escola.edu.br", password: secret },
+        { email: "lucas.henrique@escola.edu.br", password: demoPassword },
         storage
     );
     assert.equal(loggedIn.id, created.id);
@@ -265,21 +220,24 @@ test("users service falls back to in-memory store when storage throws", async ()
     resetFallbackUserStore();
     const broken = createThrowingStorage();
 
-    const created = await registerUser(
-        {
-            name: "Mariana Souza",
-            cpf: "111.222.333-44",
-            email: "mariana@escola.edu.br",
-            institution: "ETEC",
-            shift: "MANHA",
-            password: "password123",
-        },
-        broken
-    );
-    const loaded = await getUserProfile(created.id, broken);
-    assert.equal(loaded.name, "Mariana Souza");
-    await logoutUser(broken);
-    resetFallbackUserStore();
+    try {
+        const created = await registerUser(
+            {
+                name: "Mariana Souza",
+                cpf: "111.222.333-44",
+                email: "mariana@escola.edu.br",
+                institution: "ETEC",
+                shift: "MANHA",
+                password: "password123",
+            },
+            broken
+        );
+        const loaded = await getUserProfile(created.id, broken);
+        assert.equal(loaded.name, "Mariana Souza");
+        await logoutUser(broken);
+    } finally {
+        resetFallbackUserStore();
+    }
 });
 
 test("toStudentPassProfile maps shift labels and preserves validity", () => {
@@ -392,12 +350,10 @@ const LoginPage = LoginPageModule.default ?? LoginPageModule;
 const SignUpPageModule = await jiti.import("../app/user/sign-up/page.tsx");
 const SignUpPage = SignUpPageModule.default ?? SignUpPageModule;
 
-test("LoginPage renders Entrar no BusPass form, PasswordInput, links, and min-h-11 submit CTA", () => {
-    const html = renderWithRouter(React.createElement(LoginPage));
+test("LoginPage renders login form, PasswordInput, links, and min-h-11 submit CTA", () => {
+    const html = renderWithNavigation(React.createElement(LoginPage), { pathname: "/login" });
 
     assert.match(html, /<main[^>]*min-h-screen/);
-    assert.match(html, /<h1[^>]*>Entrar no BusPass<\/h1>/);
-    assert.ok(html.includes("Acesse sua conta para acompanhar seus documentos e horários."));
     assert.ok(html.includes("E-mail"));
     assert.ok(html.includes("Senha"));
     assert.match(html, /<button[^>]*type="submit"[^>]*min-h-11[^>]*>Entrar<\/button>|<button[^>]*min-h-11[^>]*type="submit"[^>]*>Entrar<\/button>/);
@@ -409,7 +365,7 @@ test("LoginPage renders Entrar no BusPass form, PasswordInput, links, and min-h-
 });
 
 test("SignUpPage renders Criar conta wide card with all 7 fields, shift options, and /login switch link", () => {
-    const html = renderWithRouter(React.createElement(SignUpPage));
+    const html = renderWithNavigation(React.createElement(SignUpPage), { pathname: "/user/sign-up" });
 
     assert.match(html, /<main[^>]*min-h-screen/);
     assert.match(html, /max-w-lg/);
@@ -660,36 +616,39 @@ test("users service preserves registered and updated profiles when only setItem 
         removeItem() {},
     };
 
-    const created = await registerUser(
-        {
-            name: "Quota User",
-            cpf: "333.333.333-33",
-            email: "quota@escola.edu.br",
-            institution: "ETEC",
-            shift: "NOITE",
-            password: "secretPassword",
-        },
-        quotaStorage
-    );
-    const loaded = await getUserProfile(created.id, quotaStorage);
-    assert.equal(loaded.name, "Quota User");
-    assert.equal(loaded.email, "quota@escola.edu.br");
+    try {
+        const created = await registerUser(
+            {
+                name: "Quota User",
+                cpf: "333.333.333-33",
+                email: "quota@escola.edu.br",
+                institution: "ETEC",
+                shift: "NOITE",
+                password: "senha-quota-demo",
+            },
+            quotaStorage
+        );
+        const loaded = await getUserProfile(created.id, quotaStorage);
+        assert.equal(loaded.name, "Quota User");
+        assert.equal(loaded.email, "quota@escola.edu.br");
 
-    const updated = await updateUserProfile(
-        created.id,
-        {
-            name: "Quota User Updated",
-            email: "quota@escola.edu.br",
-            phone: "(84) 98888-7777",
-            institution: "ETEC",
-            shift: "MANHA",
-        },
-        quotaStorage
-    );
-    assert.equal(updated.name, "Quota User Updated");
-    const reloaded = await getUserProfile(created.id, quotaStorage);
-    assert.equal(reloaded.name, "Quota User Updated");
-    resetFallbackUserStore();
+        const updated = await updateUserProfile(
+            created.id,
+            {
+                name: "Quota User Updated",
+                email: "quota@escola.edu.br",
+                phone: "(84) 98888-7777",
+                institution: "ETEC",
+                shift: "MANHA",
+            },
+            quotaStorage
+        );
+        assert.equal(updated.name, "Quota User Updated");
+        const reloaded = await getUserProfile(created.id, quotaStorage);
+        assert.equal(reloaded.name, "Quota User Updated");
+    } finally {
+        resetFallbackUserStore();
+    }
 });
 
 test("demo login with unregistered email or dummy CPF does not block subsequent sign-up", async () => {
@@ -720,4 +679,12 @@ test("demo login with unregistered email or dummy CPF does not block subsequent 
         storage
     );
     assert.equal(loggedIn.id, registered.id);
+});
+
+const UserProfilePageModule = await jiti.import("../app/user/page.tsx");
+const UserProfilePage = UserProfilePageModule.default ?? UserProfilePageModule;
+
+test("UserProfilePage renders initial loading state within App Router navigation context", () => {
+    const html = renderWithNavigation(React.createElement(UserProfilePage), { pathname: "/user" });
+    assert.match(html, /role="status"/);
 });

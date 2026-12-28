@@ -11,15 +11,16 @@ import { useRouter } from "next/navigation";
 interface TripsGridProps {
     isAdmin?: boolean;
     hideCreateButton?: boolean;
+    initialTrips?: TripType[];
 }
 
-const TripsGrid = ({ isAdmin, hideCreateButton = false }: TripsGridProps) => {
-    const [trips, setTrips] = useState<TripType[]>([]);
+const TripsGrid = ({ isAdmin, hideCreateButton = false, initialTrips = [] }: TripsGridProps) => {
+    const [trips, setTrips] = useState<TripType[]>(initialTrips);
     const [isLoading, setIsLoading] = useState(false);
     const router = useRouter();
     const [showModal, setShowModal] = useState<boolean>(false);
     const [tripToDelete, setTripToDelete] = useState<number | undefined>(undefined);
-    const [filteredTrips, setFilteredTrips] = useState<TripType[]>([]);
+    const [filteredTrips, setFilteredTrips] = useState<TripType[]>(initialTrips);
 
     const fetchTrips = async () => {
         try {
