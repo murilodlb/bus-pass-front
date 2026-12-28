@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createJiti } from "jiti";
+import React from "react";
+import { createTestJiti, renderWithNavigation } from "./helpers/render.mjs";
 
-const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
+const jiti = createTestJiti(import.meta.url);
 const {
     MAX_DOCUMENT_FILE_SIZE_BYTES,
     normalizeDocumentCode,
@@ -157,4 +158,132 @@ test("validateDocumentSubmission accumulates type and file errors together", () 
 
     const file = new File(["pdf"], "ok.pdf", { type: "application/pdf" });
     assert.deepEqual(validateDocumentSubmission({ documentType: "RG", file }), {});
+});
+
+const DocumentsPageModule = await jiti.import("../app/documents/page.tsx");
+const DocumentsPage = DocumentsPageModule.default ?? DocumentsPageModule;
+const { DocumentsPageView } = DocumentsPageModule;
+const NewDocumentPageModule = await jiti.import("../app/documents/new/page.tsx");
+const NewDocumentPage = NewDocumentPageModule.default ?? NewDocumentPageModule;
+const EditDocumentPageModule = await jiti.import("../app/documents/[id]/edit/page.tsx");
+const EditDocumentPage = EditDocumentPageModule.default ?? EditDocumentPageModule;
+const DocumentFormModule = await jiti.import("../components/DocumentForm.tsx");
+const DocumentForm = DocumentFormModule.default ?? DocumentFormModule;
+
+test("DocumentsPage initial SSR renders Meus Documentos heading, CTA, and loading spinner", () => {
+    const html = renderWithNavigation(React.createElement(DocumentsPage), {
+        pathname: "/documents",
+    });
+
+    assert.match(html, /<h1[^>]*>Meus Documentos<\/h1>/);
+    assert.ok(html.includes("Anexar Documento"));
+    assert.match(html, /role="status"/);
+});
+
+test("DocumentsPageView renders all 4 card statuses and fetchError alert with retry", () => {
+    const docs = mergeDocumentsWithGhosts([
+        {
+            id: 1,
+            userId: 1,
+            type: "RG",
+            fileName: "rg.pdf",
+            filePath: "https://drive.google.com/rg",
+            status: "APROVADO",
+        },
+        {
+            id: 2,
+            userId: 1,
+            type: "COMPROVANTE_RESIDENCIA",
+            fileName: "residencia.png",
+            filePath: "https://drive.google.com/residencia",
+            status: "PENDENTE",
+        },
+        {
+            id: 3,
+            userId: 1,
+            type: "OUTROS",
+            fileName: "atestado.jpg",
+            filePath: "https://drive.google.com/atestado",
+            status: "REJEITADO",
+        },
+    ]);
+
+    const html = renderWithNavigation(
+        React.createElement(DocumentsPageView, {
+            documents: docs,
+            isLoading: false,
+            fetchError: "Não foi possível sincronizar seus documentos com o servidor.",
+            onRetry: () => {},
+            onNewDocument: () => {},
+            onAttachDocument: () => {},
+            onResubmitDocument: () => {},
+        }),
+        { pathname: "/documents" }
+    );
+
+    assert.ok(html.includes("Aprovado"));
+    assert.ok(html.includes("Ver arquivo (rg.pdf)"));
+    assert.ok(html.includes("Em Análise"));
+    assert.ok(html.includes("Rejeitado"));
+    assert.ok(html.includes("Reenviar"));
+    assert.ok(html.includes("Pendente de Envio"));
+    assert.ok(html.includes("Anexar Arquivo"));
+    assert.match(html, /role="alert"/);
+    assert.ok(html.includes("Tentar novamente"));
+});
+
+test("NewDocumentPage pre-selects query param type and keeps placeholder when blank", () => {
+    const preselectedHtml = renderWithNavigation(React.createElement(NewDocumentPage), {
+        pathname: "/documents/new",
+        searchParams: "type=DECLARACAO_DA_INSTITUICAO",
+    });
+
+    assert.match(preselectedHtml, /<h1[^>]*>Anexar Documento<\/h1>/);
+    assert.match(preselectedHtml, /<option[^>]*value="DECLARACAO_DA_INSTITUICAO"[^>]*selected=""/);
+    assert.ok(preselectedHtml.includes("PDF, PNG ou JPG (Max. 5MB)"));
+    assert.ok(preselectedHtml.includes("Enviar Documento"));
+
+    const blankHtml = renderWithNavigation(React.createElement(NewDocumentPage), {
+        pathname: "/documents/new",
+    });
+    assert.match(blankHtml, /<option[^>]*value=""[^>]*selected=""[^>]*>Selecione o documento\.\.\.<\/option>/);
+});
+
+test("EditDocumentPage handles valid id loading and invalid id recovery cards", () => {
+    const loadingHtml = renderWithNavigation(React.createElement(EditDocumentPage), {
+        pathname: "/documents/7/edit",
+        params: { id: "7" },
+    });
+    assert.match(loadingHtml, /role="status"/);
+
+    for (const invalidId of ["abc", "0"]) {
+        const errorHtml = renderWithNavigation(React.createElement(EditDocumentPage), {
+            pathname: `/documents/${invalidId}/edit`,
+            params: { id: invalidId },
+        });
+        assert.match(errorHtml, /<h1[^>]*>Erro ao abrir documento<\/h1>/);
+        assert.ok(errorHtml.includes("O identificador do documento é inválido."));
+        assert.ok(errorHtml.includes("Voltar para Meus Documentos"));
+        assert.ok(!errorHtml.includes("Tentar novamente"));
+    }
+});
+
+test("DocumentForm edit mode displays resubmission copy and current file name", () => {
+    const html = renderWithNavigation(
+        React.createElement(DocumentForm, {
+            document: {
+                id: 7,
+                userId: 1,
+                type: "RG",
+                fileName: "rg-antigo.pdf",
+                filePath: "https://drive.google.com/rg-antigo",
+                status: "REJEITADO",
+            },
+        }),
+        { pathname: "/documents/7/edit", params: { id: "7" } }
+    );
+
+    assert.match(html, /<h1[^>]*>Reenviar Documento<\/h1>/);
+    assert.ok(html.includes("Arquivo atual: rg-antigo.pdf"));
+    assert.ok(html.includes("Enviar Novo Arquivo"));
 });

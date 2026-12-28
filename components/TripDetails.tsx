@@ -5,23 +5,39 @@ import { TripType } from "@/types/trip";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
-const TripDetails = () => {
+export interface TripDetailsProps {
+    initialTrip?: TripType | null;
+}
+
+const TripDetails = ({ initialTrip = null }: TripDetailsProps) => {
     const pageParams = useParams();
     const { id } = pageParams;
-    const [trip, setTrip] = useState<TripType | null>(null);
+    const [trip, setTrip] = useState<TripType | null>(initialTrip);
 
-    const fetchTrip = async () => {
-        try {
-            const data = await getTripById(Number(id));
-            setTrip(data);
-        } catch (error) {
-            console.error("Erro ao buscar detalhes da viagem:", error);
-        }
-    };
-    
     useEffect(() => {
-        fetchTrip();
-    }, [id]);
+        if (initialTrip || !id) {
+            return;
+        }
+
+        let cancelled = false;
+
+        const fetchTrip = async () => {
+            try {
+                const data = await getTripById(Number(id));
+                if (!cancelled) {
+                    setTrip(data);
+                }
+            } catch (error) {
+                console.error("Erro ao buscar detalhes da viagem:", error);
+            }
+        };
+
+        void fetchTrip();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [id, initialTrip]);
 
     return (
         <div>
