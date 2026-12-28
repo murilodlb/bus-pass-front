@@ -6,14 +6,16 @@ import tailwindcss from "@tailwindcss/postcss";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() } });
-const { SIDEBAR_NAV_ITEMS, isNavItemActive } = await jiti.import("../lib/navigation.ts");
+const { SIDEBAR_NAV_ITEMS, isNavItemActive, isPublicRoute } = await jiti.import("../lib/navigation.ts");
 
 test("SIDEBAR_NAV_ITEMS defines the 6 canonical application routes", () => {
     assert.equal(SIDEBAR_NAV_ITEMS.length, 6);
     assert.deepEqual(
         SIDEBAR_NAV_ITEMS.map((i) => i.to),
-        ["/home", "/trips", "/documents", "/user", "/", "/admin"]
+        ["/home", "/trips", "/documents", "/user", "/about", "/admin"]
     );
+    const aboutItem = SIDEBAR_NAV_ITEMS.find((i) => i.to === "/about");
+    assert.equal(aboutItem?.name, "Sobre");
 });
 
 test("isNavItemActive matches exact root, nested segments, and rejects prefix collisions", () => {
@@ -30,9 +32,35 @@ test("isNavItemActive matches exact root, nested segments, and rejects prefix co
     assert.equal(isNavItemActive("/admin/trips", "/trips"), false);
     assert.equal(isNavItemActive("/admin/trips", "/admin"), true);
 
+    assert.equal(isNavItemActive("/about", "/about"), true);
+    assert.equal(isNavItemActive("/about/team", "/about"), true);
+    assert.equal(isNavItemActive("/about-us", "/about"), false);
+
     assert.equal(isNavItemActive(null, "/home"), false);
     assert.equal(isNavItemActive(undefined, "/home"), false);
     assert.equal(isNavItemActive("", "/home"), false);
+});
+
+test("isPublicRoute is an exact match on /, /login and /user/sign-up only", () => {
+    for (const p of ["/", "/login", "/user/sign-up"]) {
+        assert.equal(isPublicRoute(p), true, p);
+    }
+    for (const p of [
+        "/user",
+        "/user/sign-up/extra",
+        "/login/x",
+        "/about",
+        "/home",
+        "/documents",
+        "/documents/new",
+        "/trips",
+        "/admin",
+        "",
+        null,
+        undefined,
+    ]) {
+        assert.equal(isPublicRoute(p), false, String(p));
+    }
 });
 
 test("globals.css compiles --color-nav-card and --color-nav-card-hover for light and .dark", async () => {
@@ -44,4 +72,12 @@ test("globals.css compiles --color-nav-card and --color-nav-card-hover for light
     assert.match(out, /--color-nav-card-hover:\s*#cbd5e1/);
     assert.match(out, /\.dark\s*\{[^}]*--color-nav-card:\s*#334155/);
     assert.match(out, /\.dark\s*\{[^}]*--color-nav-card-hover:\s*#475569/);
+});
+
+test("Sidebar toggle button stays capped at max-w-11 while closing", () => {
+    const source = fs.readFileSync("components/Sidebar.tsx", "utf8");
+
+    assert.doesNotMatch(source, /isOpen\s*\?\s*"w-11"\s*:\s*"w-full"/);
+    assert.match(source, /className="w-full max-w-11 min-h-11/);
+    assert.match(source, /isOpen\s*\?\s*"justify-start"\s*:\s*"w-full max-w-11 justify-center"/);
 });

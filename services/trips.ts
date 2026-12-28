@@ -4,9 +4,9 @@ import api from "./api";
 // CRUD Viagens
 
 // Create
-export async function createTrip(trip: TripType) {
+export async function createTrip(trip: TripType): Promise<TripType> {
     try {
-        const response = await api.post("/trips", trip);
+        const response = await api.post<TripType>("/trips", trip);
         return response.data;
     } catch (error) {
         console.error("Erro ao criar viagem:", error);
@@ -15,9 +15,9 @@ export async function createTrip(trip: TripType) {
 }
 
 // Read
-export async function readTrips() {
+export async function readTrips(): Promise<TripType[]> {
     try {
-        const response = await api.get("/trips");
+        const response = await api.get<TripType[]>("/trips");
         return response.data;
     } catch (error) {
         console.error("Erro ao ler trips:", error);
@@ -26,9 +26,9 @@ export async function readTrips() {
 }
 
 // Update
-export async function updateTrip(id: number, trip: TripType) {
+export async function updateTrip(id: number, trip: TripType): Promise<TripType> {
     try {
-        const response = await api.put(`/trips/${id}`, trip);
+        const response = await api.put<TripType>(`/trips/${id}`, trip);
         return response.data;
     } catch (error) {
         console.error("Erro ao atualizar viagem:", error);
@@ -37,10 +37,9 @@ export async function updateTrip(id: number, trip: TripType) {
 }
 
 // Delete
-export async function deleteTrip(id: number) {
+export async function deleteTrip(id: number): Promise<void> {
     try {
-        const response = await api.delete(`/trips/${id}`);
-        return response.data;
+        await api.delete(`/trips/${id}`);
     } catch (error) {
         console.error("Erro ao deletar viagem:", error);
         throw error;
@@ -48,9 +47,9 @@ export async function deleteTrip(id: number) {
 }
 
 // Get by ID
-export async function getTripById(id: number) {
+export async function getTripById(id: number): Promise<TripType> {
     try {
-        const response = await api.get(`/trips/${id}`);
+        const response = await api.get<TripType>(`/trips/${id}`);
         return response.data;
     } catch (error) {
         console.error("Erro ao buscar viagem por ID:", error);

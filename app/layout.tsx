@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import Sidebar from "@/components/Sidebar";
-import BackButton from "@/components/BackButton";
+import AppShell from "@/components/AppShell";
 import { ThemeProvider } from "@/components/ThemeProvider";
 
 const geistSans = Geist({
@@ -35,14 +34,10 @@ export default function RootLayout({
             />
         </head>
         <body
-            className={`${geistSans.variable} ${geistMono.variable} flex min-h-screen bg-neutral-primary text-heading ml-14`}
+            className={`${geistSans.variable} ${geistMono.variable} min-h-screen bg-neutral-primary text-heading`}
         >
             <ThemeProvider>
-                <Sidebar />
-                <main className="flex-1 p-4">
-                    <BackButton />
-                    {children}
-                </main>
+                <AppShell>{children}</AppShell>
             </ThemeProvider>
         </body>
         </html>

@@ -6,6 +6,7 @@
     --color-brand: #FACC15;
     --color-brand-medium: #EAB308;
     --color-brand-strong: #CA8A04;
+    --color-brand-accent: #A16207;
     /* Texto escuro para contraste no fundo amarelo */
     --color-brand-text: #0F172A;
 
@@ -23,6 +24,11 @@
     /* Superfícies de navegação (cards) */
     --color-nav-card: #E2E8F0;
     --color-nav-card-hover: #CBD5E1;
+
+    /* Hero da landing page (independentes de tema para legibilidade sobre a foto) */
+    --color-hero-scrim: #0F172A;
+    --color-hero-fg: #FFFFFF;
+    --color-hero-fg-muted: #E2E8F0;
 
     /* Cores de Ação */
     --color-action-delete: #4338ca;
@@ -68,6 +74,7 @@
         --color-status-approved: #10B981;
         --color-status-pending: #F59E0B;
         --color-status-rejected: #EF4444;
+        --color-brand-accent: #FACC15;
         --color-heading: #F8FAFC;
         --color-body: #94A3B8;
     }

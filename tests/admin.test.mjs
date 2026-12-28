@@ -1,0 +1,544 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createJiti } from "jiti";
+
+globalThis.React = React;
+
+const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, jsx: true });
+const {
+    INITIAL_ADMIN_DOCUMENTS,
+    INSTITUTION_SHIFT_DEMAND,
+    ADMIN_DOCUMENT_STATUS_LABELS,
+    ADMIN_DOCUMENT_FILTER_OPTIONS,
+    normalizeSearchText,
+    computeAdminKpis,
+    countDocumentsByStatus,
+    filterAdminDocuments,
+    applyDocumentDecision,
+    computeDemandSummary,
+    isSafeFileUrl,
+} = await jiti.import("../lib/admin.ts");
+
+function stripHtmlTags(html) {
+    return html.replace(/<[^>]+>/g, " ");
+}
+
+test("INITIAL_ADMIN_DOCUMENTS defines 6 demo items covering all required types and statuses", () => {
+    assert.equal(INITIAL_ADMIN_DOCUMENTS.length, 6);
+    assert.ok(INITIAL_ADMIN_DOCUMENTS.every((item) => item.source === "demo"));
+
+    const counts = countDocumentsByStatus(INITIAL_ADMIN_DOCUMENTS);
+    assert.deepEqual(counts, {
+        PENDENTE: 3,
+        APROVADO: 2,
+        REJEITADO: 1,
+        ALL: 6,
+    });
+
+    const types = new Set(INITIAL_ADMIN_DOCUMENTS.map((item) => item.documentTypeLabel));
+    assert.ok(types.has("RG ou CPF"));
+    assert.ok(types.has("Comprovante de residência"));
+    assert.ok(types.has("Declaração de vínculo"));
+});
+
+test("computeAdminKpis counts pending, rejected, and unique active students, updating on decision", () => {
+    const baseItems = [
+        {
+            id: 1,
+            studentId: 101,
+            studentName: "Ana Paula",
+            institution: "ETEC",
+            shift: "Noite",
+            documentTypeLabel: "Declaração de vínculo",
+            submittedAt: "2026-05-10",
+            fileName: "declaracao.pdf",
+            filePath: "https://example.com/1.pdf",
+            status: "PENDENTE",
+            otherRequiredDocsApproved: true,
+            source: "demo",
+        },
+        {
+            id: 2,
+            studentId: 102,
+            studentName: "Bruno Silva",
+            institution: "ETEC",
+            shift: "Manhã",
+            documentTypeLabel: "RG ou CPF",
+            submittedAt: "2026-05-09",
+            fileName: "rg.pdf",
+            filePath: "https://example.com/2.pdf",
+            status: "APROVADO",
+            otherRequiredDocsApproved: true,
+            source: "demo",
+        },
+        {
+            id: 3,
+            studentId: 102,
+            studentName: "Bruno Silva",
+            institution: "ETEC",
+            shift: "Manhã",
+            documentTypeLabel: "Comprovante de residência",
+            submittedAt: "2026-05-09",
+            fileName: "comp.pdf",
+            filePath: "https://example.com/3.pdf",
+            status: "APROVADO",
+            otherRequiredDocsApproved: true,
+            source: "demo",
+        },
+        {
+            id: 4,
+            studentId: 103,
+            studentName: "Carla Dias",
+            institution: "E.E. Central",
+            shift: "Tarde",
+            documentTypeLabel: "Comprovante de residência",
+            submittedAt: "2026-05-08",
+            fileName: "residencia.jpg",
+            filePath: "https://example.com/4.jpg",
+            status: "REJEITADO",
+            otherRequiredDocsApproved: false,
+            source: "demo",
+        },
+    ];
+
+    assert.deepEqual(computeAdminKpis(baseItems), {
+        pendingDocuments: 1,
+        activeStudentPasses: 1,
+        rejectedDocuments: 1,
+    });
+
+    const afterApprove = applyDocumentDecision(baseItems, 1, "APROVADO");
+    assert.deepEqual(computeAdminKpis(afterApprove), {
+        pendingDocuments: 0,
+        activeStudentPasses: 2,
+        rejectedDocuments: 1,
+    });
+
+    const afterReject = applyDocumentDecision(baseItems, 1, "REJEITADO");
+    assert.deepEqual(computeAdminKpis(afterReject), {
+        pendingDocuments: 0,
+        activeStudentPasses: 1,
+        rejectedDocuments: 2,
+    });
+});
+
+test("filterAdminDocuments combines status filter and accent-insensitive Portuguese search", () => {
+    assert.equal(normalizeSearchText("Declaração de Vínculo"), "declaracao de vinculo");
+
+    const byDeclaration = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "ALL", "declaracao");
+    assert.ok(byDeclaration.length >= 1);
+    assert.ok(
+        byDeclaration.every((item) =>
+            normalizeSearchText(item.documentTypeLabel).includes("declaracao")
+        )
+    );
+
+    const byResidence = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "ALL", "residencia");
+    assert.ok(byResidence.length >= 1);
+    assert.ok(
+        byResidence.every((item) =>
+            normalizeSearchText(item.documentTypeLabel).includes("residencia")
+        )
+    );
+
+    const pendingOnly = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "PENDENTE", "");
+    assert.equal(pendingOnly.length, 3);
+    assert.ok(pendingOnly.every((item) => item.status === "PENDENTE"));
+});
+
+test("computeDemandSummary computes row totals, proportional widths, footer sums, and handles empty array", () => {
+    const empty = computeDemandSummary([]);
+    assert.deepEqual(empty, {
+        rows: [],
+        totals: { morning: 0, afternoon: 0, evening: 0, total: 0 },
+        maxRowTotal: 0,
+    });
+
+    const sample = [
+        { id: "a", institution: "Escola A", educationLevel: "Ensino Médio", morning: 20, afternoon: 10, evening: 20 },
+        { id: "b", institution: "Instituto B", educationLevel: "Técnico", morning: 50, afternoon: 25, evening: 25 },
+    ];
+    const summary = computeDemandSummary(sample);
+    assert.equal(summary.maxRowTotal, 100);
+    assert.equal(summary.rows[0].total, 50);
+    assert.equal(summary.rows[0].widthPercent, 50);
+    assert.equal(summary.rows[1].total, 100);
+    assert.equal(summary.rows[1].widthPercent, 100);
+    assert.deepEqual(summary.totals, { morning: 70, afternoon: 35, evening: 45, total: 150 });
+});
+
+test("isSafeFileUrl allows http/https/relative paths and rejects dangerous or empty URLs", () => {
+    assert.equal(isSafeFileUrl("https://drive.google.com/file/d/abc/view"), true);
+    assert.equal(isSafeFileUrl("http://localhost:8080/files/doc.pdf"), true);
+    assert.equal(isSafeFileUrl("/documents/sample.pdf"), true);
+    assert.equal(isSafeFileUrl("javascript:alert(1)"), false);
+    assert.equal(isSafeFileUrl("data:text/html,<script>alert(1)</script>"), false);
+    assert.equal(isSafeFileUrl(""), false);
+    assert.equal(isSafeFileUrl("   "), false);
+    assert.equal(isSafeFileUrl(null), false);
+    assert.equal(isSafeFileUrl(undefined), false);
+});
+
+test("admin datasets and labels avoid restricted terminology and technical jargon", () => {
+    const visibleValues = [
+        ...INITIAL_ADMIN_DOCUMENTS.flatMap((d) => [
+            d.studentName,
+            d.institution,
+            d.shift,
+            d.documentTypeLabel,
+            d.fileName,
+        ]),
+        ...INSTITUTION_SHIFT_DEMAND.flatMap((r) => [r.institution, r.educationLevel]),
+        ...Object.values(ADMIN_DOCUMENT_STATUS_LABELS),
+        ...ADMIN_DOCUMENT_FILTER_OPTIONS.map((o) => o.label),
+    ].join(" ");
+
+    assert.doesNotMatch(visibleValues, /universit|faculdade/i);
+    assert.doesNotMatch(visibleValues, /\b(crud|payload|status|dashboard)\b/i);
+});
+
+test("stripHtmlTags helper removes tags cleanly for jargon checks", () => {
+    assert.equal(stripHtmlTags('<div role="status" class="bg-status-approved">Situação</div>').trim(), "Situação");
+});
+
+const ConfirmActionModalModule = await jiti.import("../components/ConfirmActionModal.tsx");
+const ConfirmActionModal = ConfirmActionModalModule.default ?? ConfirmActionModalModule;
+
+test("ConfirmActionModal renders empty string when closed", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(ConfirmActionModal, {
+            isOpen: false,
+            title: "Confirmar rejeição do documento",
+            description: "O estudante verá o documento como rejeitado.",
+            confirmLabel: "Confirmar Rejeição",
+            onConfirm: () => {},
+            onCancel: () => {},
+        })
+    );
+    assert.equal(html, "");
+});
+
+test("ConfirmActionModal renders accessible dialog with danger styling, labels, and scroll safety", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(ConfirmActionModal, {
+            isOpen: true,
+            title: "Confirmar rejeição do documento",
+            description: "O estudante verá o documento como rejeitado e precisará enviar um novo arquivo.",
+            detailText: "Ana Beatriz Ferreira — Declaração de vínculo",
+            confirmLabel: "Confirmar Rejeição",
+            cancelLabel: "Cancelar",
+            tone: "danger",
+            onConfirm: () => {},
+            onCancel: () => {},
+        })
+    );
+
+    assert.match(html, /role="dialog"/);
+    assert.match(html, /aria-modal="true"/);
+
+    const labelledBy = /aria-labelledby="([^"]+)"/.exec(html);
+    assert.ok(labelledBy, "Expected aria-labelledby on ConfirmActionModal");
+    assert.match(
+        html,
+        new RegExp(`id="${labelledBy[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>Confirmar rejeição do documento<`)
+    );
+
+    const describedBy = /aria-describedby="([^"]+)"/.exec(html);
+    assert.ok(describedBy, "Expected aria-describedby on ConfirmActionModal");
+    assert.match(
+        html,
+        new RegExp(`id="${describedBy[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`)
+    );
+
+    assert.match(html, /z-100/);
+    assert.match(html, /overflow-y-auto/);
+    assert.match(html, /bg-red-700/);
+    assert.match(html, /min-h-11/);
+    assert.ok(html.includes("Ana Beatriz Ferreira — Declaração de vínculo"));
+    assert.ok(html.includes("Cancelar"));
+    assert.ok(html.includes("Confirmar Rejeição"));
+});
+
+test("ConfirmActionModal disables buttons and shows processingLabel while processing", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(ConfirmActionModal, {
+            isOpen: true,
+            title: "Confirmar rejeição",
+            description: "Confirme a ação.",
+            confirmLabel: "Confirmar Rejeição",
+            processingLabel: "Rejeitando...",
+            isProcessing: true,
+            onConfirm: () => {},
+            onCancel: () => {},
+        })
+    );
+
+    assert.equal((html.match(/disabled=""/g) ?? []).length, 2);
+    assert.ok(html.includes("Rejeitando..."));
+});
+
+test("ConfirmActionModal traps Tab focus and guards Escape/backdrop close while processing", () => {
+    const source = fs.readFileSync("components/ConfirmActionModal.tsx", "utf8");
+    assert.match(source, /event\.key === "Tab"/);
+    assert.match(source, /!isProcessingRef\.current/);
+    assert.match(source, /if \(!isProcessing\)/);
+    assert.match(source, /isConnected/);
+});
+
+const AdminDashboardViewModule = await jiti.import("../components/AdminDashboardView.tsx");
+const { AdminDashboardView } = AdminDashboardViewModule;
+const AdminPageModule = await jiti.import("../app/admin/page.tsx");
+const AdminPage = AdminPageModule.default ?? AdminPageModule;
+
+const makeAdminViewProps = (overrides = {}) => ({
+    documents: INITIAL_ADMIN_DOCUMENTS,
+    demandRows: INSTITUTION_SHIFT_DEMAND,
+    statusFilter: "PENDENTE",
+    searchQuery: "",
+    tripsCount: 4,
+    isTripsLoading: false,
+    tripsError: null,
+    processingDocumentId: null,
+    pendingRejection: null,
+    feedback: null,
+    onStatusFilterChange: () => {},
+    onSearchQueryChange: () => {},
+    onClearFilters: () => {},
+    onApproveDocument: () => {},
+    onRequestReject: () => {},
+    onConfirmReject: () => {},
+    onCancelReject: () => {},
+    onDismissFeedback: () => {},
+    onRetryTrips: () => {},
+    ...overrides,
+});
+
+test("AdminPage initial SSR renders Painel da Secretaria, safe links, Em breve card, default Pendentes filter, demand footer, and zero jargon", () => {
+    const html = renderToStaticMarkup(React.createElement(AdminPage));
+
+    assert.match(html, /<h1[^>]*>Painel da Secretaria<\/h1>/);
+    assert.match(html, /<a[^>]*href="\/admin\/trips\/new"[^>]*>[\s\S]*?Nova Viagem[\s\S]*?<\/a>/);
+    assert.doesNotMatch(html, /\+\s*Nova Viagem/);
+    assert.doesNotMatch(html, /href="admin\//);
+    assert.match(html, /<article[^>]*aria-disabled="true"[^>]*>[\s\S]*?Cadastro de Estudantes[\s\S]*?Em breve[\s\S]*?<\/article>/);
+    assert.match(html, /aria-pressed="true"[^>]*>[\s\S]*?Pendentes/);
+    assert.match(html, /Demanda por Instituição e Turno/);
+    assert.match(html, /<tfoot/);
+    assert.doesNotMatch(html, /dark:text-status-rejected|dark:text-status-approved/);
+    assert.match(html, /hover:text-brand-accent/);
+
+    const visibleText = stripHtmlTags(html);
+    assert.doesNotMatch(visibleText, /universit|faculdade/i);
+    assert.doesNotMatch(visibleText, /\b(crud|payload|status|dashboard)\b/i);
+});
+
+test("AdminDashboardView renders trips error fallback, empty pending message, reject confirmation modal, unsafe URL guard, and feedback roles", () => {
+    const tripsErrorHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                tripsCount: null,
+                tripsError: "Não foi possível carregar as viagens.",
+            })
+        )
+    );
+    assert.ok(tripsErrorHtml.includes("—"));
+    assert.ok(tripsErrorHtml.includes("Tentar novamente"));
+
+    const emptyPendingHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                documents: [],
+                statusFilter: "PENDENTE",
+            })
+        )
+    );
+    assert.ok(
+        emptyPendingHtml.includes("Tudo em dia! Não há documentos aguardando análise no momento.")
+    );
+
+    const pendingItem = INITIAL_ADMIN_DOCUMENTS[0];
+    const modalOpenHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({ pendingRejection: pendingItem })
+        )
+    );
+    assert.match(modalOpenHtml, /role="dialog"/);
+    assert.ok(modalOpenHtml.includes(pendingItem.studentName));
+    assert.ok(modalOpenHtml.includes(pendingItem.documentTypeLabel));
+    assert.ok(modalOpenHtml.includes("Confirmar Rejeição"));
+    assert.ok(modalOpenHtml.includes("Cancelar"));
+
+    const unsafeUrlHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                documents: [{ ...pendingItem, filePath: "javascript:alert(1)" }],
+            })
+        )
+    );
+    assert.doesNotMatch(unsafeUrlHtml, /href="javascript:/i);
+
+    const errorBannerHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                feedback: { tone: "error", message: "Não foi possível concluir a ação. Tente novamente." },
+            })
+        )
+    );
+    assert.match(errorBannerHtml, /role="alert"/);
+    assert.ok(errorBannerHtml.includes("Não foi possível concluir a ação. Tente novamente."));
+
+    const warningBannerHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                feedback: {
+                    tone: "warning",
+                    message: "Servidor indisponível no momento: alteração aplicada apenas no modo de demonstração.",
+                },
+            })
+        )
+    );
+    assert.match(warningBannerHtml, /role="status"/);
+});
+
+test("app/admin/page.tsx guards demo items from live PUT calls, uses synchronous processingRef, and handles API errors safely", () => {
+    const source = fs.readFileSync("app/admin/page.tsx", "utf8");
+    assert.match(source, /readTrips/);
+    assert.match(source, /approveDocument/);
+    assert.match(source, /rejectDocument/);
+    assert.match(source, /processingRef/);
+    assert.match(source, /if \(item\.source === "demo"\)/);
+    assert.match(source, /if \(target\.source === "demo"\)/);
+    assert.ok(source.includes("Modo de demonstração: alteração aplicada apenas localmente."));
+    assert.ok(source.includes("Não foi possível concluir a ação. Tente novamente."));
+    assert.match(source, /if \(processingRef\.current\)/);
+    assert.doesNotMatch(source, /setTimeout/);
+    assert.doesNotMatch(source, /:\s*any\b|\bas\s+any\b/);
+});
+
+test("AdminDashboardView disables all row action buttons while any document decision is in flight", () => {
+    const busyHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                processingDocumentId: INITIAL_ADMIN_DOCUMENTS[0].id,
+            })
+        )
+    );
+    // 3 pending rows across desktop + mobile (2x each = 6 Approve + 6 Reject buttons = 12 disabled)
+    assert.equal((busyHtml.match(/disabled=""/g) ?? []).length, 12);
+    assert.ok(busyHtml.includes("Aprovando..."));
+});
+
+test("TripsGrid supports hideCreateButton to prevent duplicate Nova Viagem button", () => {
+    const source = fs.readFileSync("components/TripsGrid.tsx", "utf8");
+    assert.match(source, /hideCreateButton\?:\s*boolean/);
+    assert.match(source, /isAdmin && !hideCreateButton/);
+});
+
+test("TripForm fixes error bindings, removes unused router/effect, and supports isSubmitting state", async () => {
+    const source = fs.readFileSync("components/TripForm.tsx", "utf8");
+    assert.match(source, /isSubmitting\?:\s*boolean/);
+    assert.doesNotMatch(source, /useRouter/);
+    assert.doesNotMatch(source, /useEffect/);
+    assert.match(source, /min-h-11/);
+    assert.doesNotMatch(source, /text-danger/);
+    assert.match(source, /text-red-700 dark:text-red-300/);
+    assert.match(source, /aria-invalid=/);
+    assert.match(source, /aria-describedby=/);
+
+    const departureSection = source.slice(
+        source.indexOf('htmlFor="departure_time"'),
+        source.indexOf('htmlFor="type"')
+    );
+    assert.match(departureSection, /errors\.departureTime/);
+    assert.doesNotMatch(departureSection, /errors\.origin/);
+
+    const typeSection = source.slice(
+        source.indexOf('htmlFor="type"'),
+        source.indexOf('htmlFor="details"')
+    );
+    assert.match(typeSection, /errors\.type/);
+    assert.doesNotMatch(typeSection, /errors\.origin/);
+
+    const TripFormModule = await jiti.import("../components/TripForm.tsx");
+    const TripForm = TripFormModule.default ?? TripFormModule;
+
+    const submittingHtml = renderToStaticMarkup(
+        React.createElement(TripForm, { isSubmitting: true })
+    );
+    assert.match(submittingHtml, /<button[^>]*disabled=""[^>]*>[\s\S]*?Salvando\.\.\./);
+
+    const createHtml = renderToStaticMarkup(React.createElement(TripForm));
+    assert.ok(createHtml.includes("Cadastrar Viagem"));
+
+    const editHtml = renderToStaticMarkup(
+        React.createElement(TripForm, {
+            trip: {
+                id: 7,
+                origin: "Centro",
+                destination: "Campus",
+                departureTime: "2026-05-10T07:30",
+                type: "PREFEITURA",
+                details: "Saída da praça",
+            },
+        })
+    );
+    assert.ok(editHtml.includes("Salvar Alterações"));
+});
+
+test("all /admin/trips/** pages use breadcrumbs to /admin, avoid duplicate BackButton, and avoid jargon", () => {
+    const pages = [
+        "app/admin/trips/page.tsx",
+        "app/admin/trips/new/page.tsx",
+        "app/admin/trips/[id]/page.tsx",
+        "app/admin/trips/[id]/edit/page.tsx",
+    ];
+
+    for (const file of pages) {
+        const source = fs.readFileSync(file, "utf8");
+        assert.match(source, /aria-label="Navegação estrutural"/, `${file} missing breadcrumb`);
+        assert.match(source, /href="\/admin"/, `${file} missing /admin link`);
+        assert.doesNotMatch(source, /BackButton/, `${file} must not duplicate global BackButton`);
+        const withoutClassTokens = source
+            .replace(/className="[^"]*"/g, "")
+            .replace(/className=\{`[^`]*`\}/g, "");
+        assert.doesNotMatch(withoutClassTokens, /universit|faculdade/i, `${file} contains restricted term`);
+        assert.doesNotMatch(withoutClassTokens, /\b(crud|payload|status|dashboard)\b/i, `${file} contains jargon`);
+    }
+
+    const listSource = fs.readFileSync("app/admin/trips/page.tsx", "utf8");
+    assert.match(listSource, /hideCreateButton=\{true\}/);
+    assert.match(listSource, /href="\/admin\/trips\/new"/);
+    assert.doesNotMatch(listSource, /\+\s*Nova Viagem/);
+
+    const newSource = fs.readFileSync("app/admin/trips/new/page.tsx", "utf8");
+    assert.match(newSource, /try\s*\{[\s\S]*?createTrip/);
+    assert.match(newSource, /catch/);
+    assert.match(newSource, /finally/);
+    assert.match(newSource, /isSubmitting/);
+    assert.match(newSource, /role="alert"/);
+
+    const detailSource = fs.readFileSync("app/admin/trips/[id]/page.tsx", "utf8");
+    assert.match(detailSource, /isInvalidId/);
+    assert.match(detailSource, /Editar Viagem/);
+    assert.match(detailSource, /<svg/);
+    assert.match(detailSource, /min-h-11/);
+
+    const editSource = fs.readFileSync("app/admin/trips/[id]/edit/page.tsx", "utf8");
+    assert.match(editSource, /isInvalidId/);
+    assert.match(editSource, /<LoadingSpinner/);
+    assert.match(editSource, /try\s*\{[\s\S]*?updateTrip/);
+    assert.match(editSource, /catch/);
+    assert.match(editSource, /finally/);
+    assert.match(editSource, /isSubmitting/);
+    assert.match(editSource, /role="alert"/);
+});

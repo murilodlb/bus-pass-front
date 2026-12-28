@@ -10,9 +10,10 @@ import { useRouter } from "next/navigation";
 
 interface TripsGridProps {
     isAdmin?: boolean;
+    hideCreateButton?: boolean;
 }
 
-const TripsGrid = ({ isAdmin }: TripsGridProps) => {
+const TripsGrid = ({ isAdmin, hideCreateButton = false }: TripsGridProps) => {
     const [trips, setTrips] = useState<TripType[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const router = useRouter();
@@ -68,7 +69,7 @@ const TripsGrid = ({ isAdmin }: TripsGridProps) => {
     return (
         <div>
             <SearchInput type="viagens" onSearch={handleSearch} />
-            {isAdmin &&<button type="button"
+            {isAdmin && !hideCreateButton && <button type="button"
                 className="text-brand-text bg-brand box-border border border-transparent hover:bg-brand-strong focus:ring-4 focus:ring-brand-medium shadow-xs font-medium leading-5 rounded-base text-sm px-4 py-2.5 focus:outline-none mt-5 w-auto h-min"
                 onClick={(e) => {
                     e.stopPropagation();
