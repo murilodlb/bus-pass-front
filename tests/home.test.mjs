@@ -137,10 +137,10 @@ test("computePassEligibility isolates OUTROS documents from required pass eligib
 
 test("getTripShift parses local hour directly without timezone drift", () => {
     assert.equal(getTripShift("2026-05-10T06:30:00"), "MORNING");
-    assert.equal(getTripShift("2026-05-10T11:59:59"), "MORNING");
-    assert.equal(getTripShift("2026-05-10T12:00:00"), "AFTERNOON");
-    assert.equal(getTripShift("2026-05-10T17:45:00"), "AFTERNOON");
-    assert.equal(getTripShift("2026-05-10T18:00:00"), "EVENING");
+    assert.equal(getTripShift("2026-05-10T10:59:59"), "MORNING");
+    assert.equal(getTripShift("2026-05-10T11:00:00"), "AFTERNOON");
+    assert.equal(getTripShift("2026-05-10T16:45:00"), "AFTERNOON");
+    assert.equal(getTripShift("2026-05-10T17:00:00"), "EVENING");
     assert.equal(getTripShift("2026-05-10T22:15:00"), "EVENING");
     assert.equal(getTripShift("2026-05-10T25:00:00"), null);
     assert.equal(getTripShift("invalid"), null);

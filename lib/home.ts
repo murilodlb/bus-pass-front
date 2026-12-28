@@ -16,7 +16,7 @@ import { TripType } from "@/types/trip";
  */
 export const HOME_STUDENT_PROFILE: StudentPassProfile = {
     name: "Estudante",
-    institution: "Rede Pública de Ensino",
+    institution: "UFRN",
     shift: "Noturno",
     validity: "2026.2",
     registrationCode: "BP-2026-0001",
@@ -206,10 +206,10 @@ export function getTripShift(departureTime: string): TripShift | null {
         return null;
     }
 
-    if (parsed.hour < 12) {
+    if (parsed.hour < 11) { // Considerando que o ônibus da tarde sai por volta das 11h30
         return "MORNING";
     }
-    if (parsed.hour < 18) {
+    if (parsed.hour < 17) { // Noturno sai às 17h30
         return "AFTERNOON";
     }
     return "EVENING";

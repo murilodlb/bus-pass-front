@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { createJiti } from "jiti";
+
+const mockRouter = {
+    back() {},
+    forward() {},
+    refresh() {},
+    push() {},
+    replace() {},
+    prefetch() {},
+};
 
 globalThis.React = React;
 
@@ -80,8 +90,12 @@ test("ShellFrame renders Sidebar, BackButton, ml-14 root, and main.flex-1.p-4 on
 });
 
 test("login and sign-up stubs wrap content in <main className='min-h-screen ...'>", () => {
-    const loginHtml = renderToStaticMarkup(React.createElement(LoginPage));
-    const signUpHtml = renderToStaticMarkup(React.createElement(SignUpPage));
+    const loginHtml = renderToStaticMarkup(
+        React.createElement(AppRouterContext.Provider, { value: mockRouter }, React.createElement(LoginPage))
+    );
+    const signUpHtml = renderToStaticMarkup(
+        React.createElement(AppRouterContext.Provider, { value: mockRouter }, React.createElement(SignUpPage))
+    );
 
     assert.match(loginHtml, /<main[^>]*min-h-screen/);
     assert.match(signUpHtml, /<main[^>]*min-h-screen/);

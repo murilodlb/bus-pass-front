@@ -16,10 +16,12 @@ import {
     selectMunicipalTrips,
 } from "@/lib/home";
 import { getCurrentUserId } from "@/lib/session";
+import { toStudentPassProfile } from "@/lib/user";
 import { readDocuments } from "@/services/documents";
 import { readTrips } from "@/services/trips";
+import { getUserProfile } from "@/services/users";
 import { DocumentType } from "@/types/document";
-import { PassStatusTone, ShiftFilter } from "@/types/home";
+import { PassStatusTone, ShiftFilter, StudentPassProfile } from "@/types/home";
 import { TripType } from "@/types/trip";
 
 const DOCS_ERROR_MESSAGE = "Não foi possível carregar seus documentos.";
@@ -38,6 +40,7 @@ const PROGRESS_FILL_CLASSES: Record<PassStatusTone, string> = {
 };
 
 export interface HomeDashboardViewProps {
+    profile?: StudentPassProfile;
     documents: DocumentType[];
     isDocsLoading: boolean;
     docsError: string | null;
@@ -54,6 +57,7 @@ export interface HomeDashboardViewProps {
 }
 
 export function HomeDashboardView({
+    profile = HOME_STUDENT_PROFILE,
     documents,
     isDocsLoading,
     docsError,
@@ -90,7 +94,7 @@ export function HomeDashboardView({
         <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
             <header className="space-y-2">
                 <h1 className="text-3xl font-bold tracking-tight text-heading">
-                    Olá, {HOME_STUDENT_PROFILE.name}
+                    Olá, {profile.name}
                 </h1>
                 <p className="text-base text-body">
                     Acompanhe seu passe escolar e os horários das viagens de hoje.
@@ -442,13 +446,14 @@ export function HomeDashboardView({
             <DigitalPassModal
                 isOpen={isPassModalOpen}
                 onClose={onClosePassModal}
-                profile={HOME_STUDENT_PROFILE}
+                profile={profile}
             />
         </div>
     );
 }
 
 export default function HomePage(): React.JSX.Element {
+    const [profile, setProfile] = useState<StudentPassProfile>(HOME_STUDENT_PROFILE);
     const [documents, setDocuments] = useState<DocumentType[]>([]);
     const [isDocsLoading, setIsDocsLoading] = useState<boolean>(true);
     const [docsError, setDocsError] = useState<string | null>(null);
@@ -471,13 +476,18 @@ export default function HomePage(): React.JSX.Element {
         const userId = getCurrentUserId();
 
         const loadDashboard = async (): Promise<void> => {
-            const [docsResult, tripsResult] = await Promise.allSettled([
+            const [docsResult, tripsResult, profileResult] = await Promise.allSettled([
                 readDocuments(userId),
                 readTrips(),
+                getUserProfile(userId),
             ]);
 
             if (!mountedRef.current) {
                 return;
+            }
+
+            if (profileResult.status === "fulfilled") {
+                setProfile(toStudentPassProfile(profileResult.value));
             }
 
             if (docsRequestId === docsRequestIdRef.current) {
@@ -556,6 +566,7 @@ export default function HomePage(): React.JSX.Element {
 
     return (
         <HomeDashboardView
+            profile={profile}
             documents={documents}
             isDocsLoading={isDocsLoading}
             docsError={docsError}

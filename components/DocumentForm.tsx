@@ -77,7 +77,7 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
         applySelectedFile(e.dataTransfer.files?.[0]);
     };
 
-    const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
         e.preventDefault();
 
         const newErrors = validateDocumentSubmission({ documentType, file });
