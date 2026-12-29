@@ -18,6 +18,7 @@ const {
     applyDocumentDecision,
     computeDemandSummary,
     isSafeFileUrl,
+    mapPendingDocumentToAdminItem,
 } = await jiti.import("../lib/admin.ts");
 
 function stripHtmlTags(html) {
@@ -145,6 +146,35 @@ test("filterAdminDocuments combines status filter and accent-insensitive Portugu
     const pendingOnly = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "PENDENTE", "");
     assert.equal(pendingOnly.length, 3);
     assert.ok(pendingOnly.every((item) => item.status === "PENDENTE"));
+
+    const byFileName = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "ALL", "ana-ferreira");
+    assert.equal(byFileName.length, 1);
+    assert.equal(byFileName[0].id, 501);
+
+    const byStudentId = filterAdminDocuments(INITIAL_ADMIN_DOCUMENTS, "ALL", "12");
+    assert.ok(byStudentId.some((item) => item.studentId === 12));
+});
+
+test("mapPendingDocumentToAdminItem maps backend DocumentResponse into AdminDocumentReviewItem", () => {
+    const mapped = mapPendingDocumentToAdminItem({
+        id: 9,
+        userId: 4,
+        type: "RG",
+        fileName: "rg.pdf",
+        filePath: "/documents/9/file",
+        status: "PENDENTE",
+        uploadedAt: "2026-12-29T10:05:00",
+    });
+
+    assert.equal(mapped.id, 9);
+    assert.equal(mapped.source, "api");
+    assert.equal(mapped.studentId, 4);
+    assert.equal(mapped.studentName, "Estudante #4");
+    assert.equal(mapped.documentTypeLabel, "RG ou CPF");
+    assert.equal(mapped.fileName, "rg.pdf");
+    assert.equal(mapped.submittedAt, "29/12/2026 10:05");
+    assert.equal(mapped.filePath, "http://localhost:8080/documents/9/file");
+    assert.equal(mapped.status, "PENDENTE");
 });
 
 test("computeDemandSummary computes row totals, proportional widths, footer sums, and handles empty array", () => {
@@ -278,6 +308,28 @@ test("ConfirmActionModal disables buttons and shows processingLabel while proces
     assert.ok(html.includes("Rejeitando..."));
 });
 
+test("ConfirmActionModal renders optional rejection reason textarea with maxLength and counter", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(ConfirmActionModal, {
+            isOpen: true,
+            title: "Confirmar rejeição do documento",
+            description: "O estudante verá o documento como rejeitado.",
+            confirmLabel: "Confirmar Rejeição",
+            reasonLabel: "Motivo da rejeição (opcional)",
+            reasonPlaceholder: "Ex.: Foto borrada",
+            reasonValue: "Foto borrada",
+            reasonMaxLength: 500,
+            onReasonChange: () => {},
+            onConfirm: () => {},
+            onCancel: () => {},
+        })
+    );
+
+    assert.match(html, /<textarea[^>]*maxLength="500"/);
+    assert.ok(html.includes("Motivo da rejeição (opcional)"));
+    assert.ok(html.includes("12/500"));
+});
+
 test("ConfirmActionModal traps Tab focus and guards Escape/backdrop close while processing", () => {
     const source = fs.readFileSync("components/ConfirmActionModal.tsx", "utf8");
     assert.match(source, /event\.key === "Tab"/);
@@ -314,10 +366,11 @@ const makeAdminViewProps = (overrides = {}) => ({
     ...overrides,
 });
 
-test("AdminPage initial SSR renders Painel da Secretaria, safe links, Em breve card, default Pendentes filter, demand footer, and zero jargon", () => {
+test("AdminPage initial SSR renders Painel da Secretaria, loading state, safe links, Em breve card, default Pendentes filter, demand footer, and zero jargon", () => {
     const html = renderToStaticMarkup(React.createElement(AdminPage));
 
     assert.match(html, /<h1[^>]*>Painel da Secretaria<\/h1>/);
+    assert.match(html, /role="status"/);
     assert.match(html, /<a[^>]*href="\/admin\/trips\/new"[^>]*>[\s\S]*?Nova Viagem[\s\S]*?<\/a>/);
     assert.doesNotMatch(html, /\+\s*Nova Viagem/);
     assert.doesNotMatch(html, /href="admin\//);
@@ -405,21 +458,72 @@ test("AdminDashboardView renders trips error fallback, empty pending message, re
         )
     );
     assert.match(warningBannerHtml, /role="status"/);
+
+    const loadingDocsHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                isDocumentsLoading: true,
+            })
+        )
+    );
+    assert.match(loadingDocsHtml, /role="status"/);
+
+    const docsErrorHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                documentsError: "Não foi possível carregar os documentos pendentes.",
+                onRetryDocuments: () => {},
+            })
+        )
+    );
+    assert.match(docsErrorHtml, /role="alert"/);
+    assert.ok(docsErrorHtml.includes("Não foi possível carregar os documentos pendentes."));
+    assert.ok(docsErrorHtml.includes("Tentar novamente"));
+
+    const liveItem = {
+        id: 9,
+        studentId: 4,
+        studentName: "Estudante #4",
+        documentTypeLabel: "RG ou CPF",
+        submittedAt: "29/12/2026 10:05",
+        fileName: "rg.pdf",
+        filePath: "http://localhost:8080/documents/9/file",
+        status: "PENDENTE",
+        otherRequiredDocsApproved: false,
+        source: "api",
+    };
+    const rejectionReasonModalHtml = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                documents: [liveItem],
+                pendingRejection: liveItem,
+                rejectionReason: "Documento ilegível",
+                onRejectionReasonChange: () => {},
+            })
+        )
+    );
+    assert.match(rejectionReasonModalHtml, /role="dialog"/);
+    assert.match(rejectionReasonModalHtml, /<textarea[^>]*maxLength="500"/);
+    assert.ok(rejectionReasonModalHtml.includes("Documento ilegível"));
+    assert.ok(rejectionReasonModalHtml.includes("18/500"));
 });
 
-test("app/admin/page.tsx guards demo items from live PUT calls, uses synchronous processingRef, and handles API errors safely", () => {
+test("app/admin/page.tsx fetches live pending documents, calls approve/reject with rejectionReason, uses parseApiError and processingRef", () => {
     const source = fs.readFileSync("app/admin/page.tsx", "utf8");
     assert.match(source, /readTrips/);
+    assert.match(source, /getPendingDocuments/);
     assert.match(source, /approveDocument/);
-    assert.match(source, /rejectDocument/);
+    assert.match(source, /rejectDocument\(target\.id,\s*rejectionReason\)/);
+    assert.match(source, /parseApiError/);
     assert.match(source, /processingRef/);
-    assert.match(source, /if \(item\.source === "demo"\)/);
-    assert.match(source, /if \(target\.source === "demo"\)/);
-    assert.ok(source.includes("Modo de demonstração: alteração aplicada apenas localmente."));
-    assert.ok(source.includes("Não foi possível concluir a ação. Tente novamente."));
     assert.match(source, /if \(processingRef\.current\)/);
+    assert.doesNotMatch(source, /INITIAL_ADMIN_DOCUMENTS/);
     assert.doesNotMatch(source, /setTimeout/);
     assert.doesNotMatch(source, /:\s*any\b|\bas\s+any\b/);
+    assert.doesNotMatch(source, /universit|faculdade/i);
 });
 
 test("AdminDashboardView disables all row action buttons while any document decision is in flight", () => {
@@ -617,4 +721,54 @@ test("AdminEditTripPage renders LoadingSpinner for valid id and alert card witho
     assert.ok(invalidHtml.includes("O identificador informado para esta viagem não é válido."));
     assert.match(invalidHtml, /<a[^>]*href="\/admin\/trips"[^>]*>Voltar para Viagens<\/a>/);
     assert.ok(!invalidHtml.includes("Tentar novamente"));
+});
+
+test("AdminDashboardView in isLivePendingOnly mode renders em-dash KPIs instead of 0 and hides Aprovados/Rejeitados filters", () => {
+    const liveItem = {
+        id: 9,
+        studentId: 4,
+        studentName: "Estudante #4",
+        documentTypeLabel: "RG ou CPF",
+        submittedAt: "29/12/2026 10:05",
+        fileName: "rg.pdf",
+        filePath: "http://localhost:8080/documents/9/file",
+        status: "PENDENTE",
+        otherRequiredDocsApproved: false,
+        source: "api",
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(
+            AdminDashboardView,
+            makeAdminViewProps({
+                documents: [liveItem],
+                isLivePendingOnly: true,
+            })
+        )
+    );
+
+    assert.match(
+        html,
+        /Estudantes com Passe Ativo[\s\S]*?<p[^>]*>—<\/p>[\s\S]*?Disponível em breve/
+    );
+    assert.match(
+        html,
+        /Aguardando Reenvio[\s\S]*?<p[^>]*>—<\/p>[\s\S]*?Disponível em breve/
+    );
+    assert.ok(html.includes("Pendentes"));
+    assert.ok(html.includes("Todos"));
+    assert.ok(!html.includes("Aprovados"));
+    assert.ok(!html.includes("Rejeitados"));
+});
+
+test("app/admin/page.tsx preserves rejectionReason on failed rejectDocument and passes isLivePendingOnly", () => {
+    const source = fs.readFileSync("app/admin/page.tsx", "utf8");
+    assert.match(source, /isLivePendingOnly=\{true\}/);
+
+    const catchBlockMatch = source.match(
+        /const handleConfirmReject[\s\S]*?catch \(error\) \{([\s\S]*?)\} finally/
+    );
+    assert.ok(catchBlockMatch, "Expected handleConfirmReject catch block");
+    assert.doesNotMatch(catchBlockMatch[1], /setPendingRejection\(null\)/);
+    assert.doesNotMatch(catchBlockMatch[1], /setRejectionReason\(""\)/);
 });

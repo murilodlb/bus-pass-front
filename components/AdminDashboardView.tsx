@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import ConfirmActionModal from "@/components/ConfirmActionModal";
+import LoadingSpinner from "@/components/LoadingSpinner";
 import {
     ADMIN_DOCUMENT_FILTER_OPTIONS,
     ADMIN_DOCUMENT_STATUS_LABELS,
@@ -11,6 +12,7 @@ import {
     filterAdminDocuments,
     isSafeFileUrl,
 } from "@/lib/admin";
+import { MAX_REJECTION_REASON_LENGTH, resolveDocumentFileUrl } from "@/lib/documents";
 import {
     AdminDocumentReviewItem,
     AdminDocumentStatus,
@@ -39,18 +41,24 @@ export interface AdminDashboardViewProps {
     tripsCount: number | null;
     isTripsLoading: boolean;
     tripsError: string | null;
+    isDocumentsLoading?: boolean;
+    documentsError?: string | null;
+    isLivePendingOnly?: boolean;
     processingDocumentId: number | null;
     pendingRejection: AdminDocumentReviewItem | null;
+    rejectionReason?: string;
     feedback: AdminFeedbackBanner | null;
     onStatusFilterChange: (filter: AdminDocumentStatusFilter) => void;
     onSearchQueryChange: (value: string) => void;
     onClearFilters: () => void;
     onApproveDocument: (item: AdminDocumentReviewItem) => void;
     onRequestReject: (item: AdminDocumentReviewItem) => void;
+    onRejectionReasonChange?: (value: string) => void;
     onConfirmReject: () => void;
     onCancelReject: () => void;
     onDismissFeedback: () => void;
     onRetryTrips: () => void;
+    onRetryDocuments?: () => void;
 }
 
 function DocumentRowActions({
@@ -66,13 +74,14 @@ function DocumentRowActions({
     onApproveDocument: (item: AdminDocumentReviewItem) => void;
     onRequestReject: (item: AdminDocumentReviewItem) => void;
 }): React.JSX.Element {
-    const canOpenFile = isSafeFileUrl(item.filePath);
+    const resolvedFileUrl = resolveDocumentFileUrl(item.filePath);
+    const canOpenFile = resolvedFileUrl !== null && isSafeFileUrl(resolvedFileUrl);
 
     return (
         <div className="flex flex-wrap items-center gap-2">
-            {canOpenFile ? (
+            {canOpenFile && resolvedFileUrl ? (
                 <a
-                    href={item.filePath}
+                    href={resolvedFileUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-base border border-default-medium bg-nav-card px-3 py-2 text-sm font-semibold text-heading transition-colors hover:bg-nav-card-hover focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium"
@@ -160,24 +169,35 @@ export function AdminDashboardView({
     tripsCount,
     isTripsLoading,
     tripsError,
+    isDocumentsLoading = false,
+    documentsError = null,
+    isLivePendingOnly = false,
     processingDocumentId,
     pendingRejection,
+    rejectionReason = "",
     feedback,
     onStatusFilterChange,
     onSearchQueryChange,
     onClearFilters,
     onApproveDocument,
     onRequestReject,
+    onRejectionReasonChange,
     onConfirmReject,
     onCancelReject,
     onDismissFeedback,
     onRetryTrips,
+    onRetryDocuments,
 }: AdminDashboardViewProps): React.JSX.Element {
     const kpis = computeAdminKpis(documents);
     const filterCounts = countDocumentsByStatus(documents);
     const filteredDocuments = filterAdminDocuments(documents, statusFilter, searchQuery);
     const demandSummary = computeDemandSummary(demandRows);
     const hasDemoItems = documents.some((item) => item.source === "demo");
+    const visibleFilterOptions = isLivePendingOnly
+        ? ADMIN_DOCUMENT_FILTER_OPTIONS.filter(
+              (option) => option.value === "PENDENTE" || option.value === "ALL"
+          )
+        : ADMIN_DOCUMENT_FILTER_OPTIONS;
     const isAnyProcessing = processingDocumentId !== null;
     const isPendingRejectionBusy =
         pendingRejection !== null && processingDocumentId === pendingRejection.id;
@@ -241,15 +261,21 @@ export function AdminDashboardView({
                 <article className="rounded-base border border-status-approved/40 bg-neutral-primary-soft p-5 shadow-xs">
                     <p className="text-sm font-medium text-body">Estudantes com Passe Ativo</p>
                     <p className="mt-2 text-3xl font-bold text-heading">
-                        {kpis.activeStudentPasses}
+                        {isLivePendingOnly ? "—" : kpis.activeStudentPasses}
                     </p>
-                    <p className="mt-3 text-sm text-body">Com documentação aprovada</p>
+                    <p className="mt-3 text-sm text-body">
+                        {isLivePendingOnly ? "Disponível em breve" : "Com documentação aprovada"}
+                    </p>
                 </article>
 
                 <article className="rounded-base border border-status-rejected/40 bg-neutral-primary-soft p-5 shadow-xs">
                     <p className="text-sm font-medium text-body">Aguardando Reenvio</p>
-                    <p className="mt-2 text-3xl font-bold text-heading">{kpis.rejectedDocuments}</p>
-                    <p className="mt-3 text-sm text-body">Documentos rejeitados</p>
+                    <p className="mt-2 text-3xl font-bold text-heading">
+                        {isLivePendingOnly ? "—" : kpis.rejectedDocuments}
+                    </p>
+                    <p className="mt-3 text-sm text-body">
+                        {isLivePendingOnly ? "Disponível em breve" : "Documentos rejeitados"}
+                    </p>
                 </article>
 
                 <article className="rounded-base border border-default bg-neutral-primary-soft p-5 shadow-xs">
@@ -429,7 +455,7 @@ export function AdminDashboardView({
                         role="group"
                         aria-label="Filtrar documentos por situação"
                     >
-                        {ADMIN_DOCUMENT_FILTER_OPTIONS.map((option) => {
+                        {visibleFilterOptions.map((option) => {
                             const isActive = statusFilter === option.value;
                             return (
                                 <button
@@ -481,7 +507,27 @@ export function AdminDashboardView({
                     </div>
                 </div>
 
-                {filteredDocuments.length === 0 ? (
+                {isDocumentsLoading ? (
+                    <div className="rounded-base border border-default bg-neutral-primary-soft p-8 shadow-xs">
+                        <LoadingSpinner />
+                    </div>
+                ) : documentsError ? (
+                    <div
+                        role="alert"
+                        className="flex flex-col gap-3 rounded-base border border-status-rejected/40 bg-status-rejected/15 p-4 text-heading sm:flex-row sm:items-center sm:justify-between"
+                    >
+                        <p className="text-sm font-semibold">{documentsError}</p>
+                        {onRetryDocuments && (
+                            <button
+                                type="button"
+                                onClick={onRetryDocuments}
+                                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-base border border-default-medium bg-neutral-primary-soft px-4 py-2 text-sm font-semibold text-heading transition-colors hover:bg-neutral-secondary-medium focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium"
+                            >
+                                Tentar novamente
+                            </button>
+                        )}
+                    </div>
+                ) : filteredDocuments.length === 0 ? (
                     <div className="rounded-base border border-default bg-neutral-primary-soft p-8 text-center shadow-xs">
                         {statusFilter === "PENDENTE" && !searchQuery.trim() ? (
                             <p className="text-base font-semibold text-heading">
@@ -535,13 +581,24 @@ export function AdminDashboardView({
                                                 {item.studentName}
                                             </td>
                                             <td className="px-4 py-4 text-body">
-                                                <p className="font-medium text-heading">
-                                                    {item.institution}
-                                                </p>
-                                                <p>{item.shift}</p>
+                                                {item.institution || item.shift ? (
+                                                    <>
+                                                        {item.institution && (
+                                                            <p className="font-medium text-heading">
+                                                                {item.institution}
+                                                            </p>
+                                                        )}
+                                                        {item.shift && <p>{item.shift}</p>}
+                                                    </>
+                                                ) : (
+                                                    <p>Não informado</p>
+                                                )}
                                             </td>
-                                            <td className="px-4 py-4 font-medium text-heading">
-                                                {item.documentTypeLabel}
+                                            <td className="px-4 py-4">
+                                                <p className="font-medium text-heading">
+                                                    {item.documentTypeLabel}
+                                                </p>
+                                                <p className="text-xs text-body">{item.fileName}</p>
                                             </td>
                                             <td className="px-4 py-4 whitespace-nowrap text-body">
                                                 {item.submittedAt}
@@ -579,9 +636,13 @@ export function AdminDashboardView({
                                             <h3 className="text-base font-bold text-heading">
                                                 {item.studentName}
                                             </h3>
-                                            <p className="text-sm text-body">
-                                                {item.institution} · {item.shift}
-                                            </p>
+                                            {(item.institution || item.shift) && (
+                                                <p className="text-sm text-body">
+                                                    {[item.institution, item.shift]
+                                                        .filter(Boolean)
+                                                        .join(" · ")}
+                                                </p>
+                                            )}
                                         </div>
                                         <span
                                             className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold ${BADGE_CLASSES[item.status]}`}
@@ -591,9 +652,12 @@ export function AdminDashboardView({
                                     </div>
 
                                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                                        <span className="font-semibold text-heading">
-                                            {item.documentTypeLabel}
-                                        </span>
+                                        <div>
+                                            <span className="font-semibold text-heading">
+                                                {item.documentTypeLabel}
+                                            </span>
+                                            <p className="text-xs text-body">{item.fileName}</p>
+                                        </div>
                                         <span className="text-body">
                                             Enviado em {item.submittedAt}
                                         </span>
@@ -749,6 +813,11 @@ export function AdminDashboardView({
                         ? `${pendingRejection.studentName} — ${pendingRejection.documentTypeLabel}`
                         : undefined
                 }
+                reasonLabel="Motivo da rejeição (opcional)"
+                reasonPlaceholder="Ex.: Documento ilegível ou incompleto"
+                reasonValue={rejectionReason}
+                reasonMaxLength={MAX_REJECTION_REASON_LENGTH}
+                onReasonChange={onRejectionReasonChange}
                 confirmLabel="Confirmar Rejeição"
                 processingLabel="Rejeitando..."
                 cancelLabel="Cancelar"

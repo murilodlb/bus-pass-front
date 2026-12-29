@@ -15,7 +15,11 @@ export const SIDEBAR_NAV_ITEMS: readonly NavItem[] = [
 export const PUBLIC_ROUTES: readonly string[] = ["/", "/login", "/user/sign-up"];
 
 export function isPublicRoute(pathname: string | null | undefined): boolean {
-    return !!pathname && PUBLIC_ROUTES.includes(pathname);
+    if (!pathname) {
+        return false;
+    }
+
+    return PUBLIC_ROUTES.includes(pathname) || pathname.startsWith("/verify/");
 }
 
 export function isNavItemActive(pathname: string | null | undefined, itemTo: string): boolean {

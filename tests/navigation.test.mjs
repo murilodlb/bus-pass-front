@@ -41,14 +41,16 @@ test("isNavItemActive matches exact root, nested segments, and rejects prefix co
     assert.equal(isNavItemActive("", "/home"), false);
 });
 
-test("isPublicRoute is an exact match on /, /login and /user/sign-up only", () => {
-    for (const p of ["/", "/login", "/user/sign-up"]) {
+test("isPublicRoute matches /, /login, /user/sign-up, and /verify/* routes without prefix collisions", () => {
+    for (const p of ["/", "/login", "/user/sign-up", "/verify/qr-demo-1"]) {
         assert.equal(isPublicRoute(p), true, p);
     }
     for (const p of [
         "/user",
         "/user/sign-up/extra",
         "/login/x",
+        "/verify",
+        "/verify-extra",
         "/about",
         "/home",
         "/documents",

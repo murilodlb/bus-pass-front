@@ -12,6 +12,7 @@ import {
 
 const jiti = createTestJiti(import.meta.url);
 const {
+    STUDENT_PROFILE_TEXT_MAX_LENGTH,
     SHIFT_OPTION_LABELS,
     SHIFT_SELECT_OPTIONS,
     stripDigits,
@@ -19,10 +20,16 @@ const {
     formatPhone,
     getInitials,
     isValidEmail,
+    isStudyShift,
+    normalizeStudyShift,
+    normalizeSchoolText,
     validateLoginInput,
     validateSignUpInput,
+    validateStudentProfileInput,
     validateProfileUpdateInput,
+    mapStudentProfileFieldErrors,
     toStudentPassProfile,
+    applyPersistedStudentProfile,
 } = await jiti.import("../lib/user.ts");
 const { HOME_STUDENT_PROFILE } = await jiti.import("../lib/home.ts");
 const {
@@ -41,7 +48,11 @@ const {
     getUserProfile,
     updateUserProfile,
     logoutUser,
+    getStudentProfile,
+    upsertStudentProfile,
 } = await jiti.import("../services/users.ts");
+const apiModule = await jiti.import("../services/api.ts");
+const api = apiModule.default ?? apiModule;
 
 test("stripDigits, formatCpf, and formatPhone handle partial, punctuated, and overflowing inputs", () => {
     assert.equal(stripDigits("123.456.789-01"), "12345678901");
@@ -90,12 +101,14 @@ test("validateLoginInput, validateSignUpInput, and validateProfileUpdateInput ac
         email: "bad",
         phone: "84999",
         institution: "",
+        courseName: "",
         shift: "",
     });
     assert.ok(profileErrors.name);
     assert.ok(profileErrors.email);
     assert.ok(profileErrors.phone);
     assert.ok(profileErrors.institution);
+    assert.ok(profileErrors.courseName);
     assert.ok(profileErrors.shift);
 
     const validProfileErrors = validateProfileUpdateInput({
@@ -103,7 +116,8 @@ test("validateLoginInput, validateSignUpInput, and validateProfileUpdateInput ac
         email: "ana@escola.edu.br",
         phone: "",
         institution: "IFRN",
-        shift: "NOITE",
+        courseName: "Técnico em Informática",
+        shift: "NOTURNO",
     });
     assert.deepEqual(validProfileErrors, {});
 });
@@ -129,7 +143,8 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
             cpf: "123.456.789-01",
             email: "lucas@escola.edu.br",
             institution: "IFRN",
-            shift: "TARDE",
+            courseName: "Técnico em TI",
+            shift: "VESPERTINO",
             password: demoPassword,
         },
         storage
@@ -147,7 +162,7 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
                     cpf: "999.888.777-66",
                     email: "LUCAS@escola.edu.br",
                     institution: "IFRN",
-                    shift: "NOITE",
+                    shift: "NOTURNO",
                     password: "other-password",
                 },
                 storage
@@ -163,7 +178,7 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
                     cpf: "12345678901",
                     email: "outro@escola.edu.br",
                     institution: "IFRN",
-                    shift: "NOITE",
+                    shift: "NOTURNO",
                     password: "other-password",
                 },
                 storage
@@ -182,7 +197,8 @@ test("users service persists profiles without plaintext passwords, keeps CPF imm
             email: "lucas.henrique@escola.edu.br",
             phone: "(84) 99999-8888",
             institution: "UFRN",
-            shift: "NOITE",
+            courseName: "Técnico em Redes",
+            shift: "NOTURNO",
             boardingPoint: "Praça Central",
             cpf: "000.000.000-00",
         },
@@ -227,7 +243,7 @@ test("users service falls back to in-memory store when storage throws", async ()
                 cpf: "111.222.333-44",
                 email: "mariana@escola.edu.br",
                 institution: "ETEC",
-                shift: "MANHA",
+                shift: "MATUTINO",
                 password: "password123",
             },
             broken
@@ -241,9 +257,9 @@ test("users service falls back to in-memory store when storage throws", async ()
 });
 
 test("toStudentPassProfile maps shift labels and preserves validity", () => {
-    assert.equal(SHIFT_OPTION_LABELS.MANHA, "Manhã");
-    assert.equal(SHIFT_OPTION_LABELS.TARDE, "Tarde");
-    assert.equal(SHIFT_OPTION_LABELS.NOITE, "Noite");
+    assert.equal(SHIFT_OPTION_LABELS.MATUTINO, "Manhã");
+    assert.equal(SHIFT_OPTION_LABELS.VESPERTINO, "Tarde");
+    assert.equal(SHIFT_OPTION_LABELS.NOTURNO, "Noite");
     assert.equal(SHIFT_SELECT_OPTIONS.length, 3);
 
     const pass = toStudentPassProfile({
@@ -253,15 +269,29 @@ test("toStudentPassProfile maps shift labels and preserves validity", () => {
         email: "ana@escola.edu.br",
         phone: "(84) 98888-7777",
         institution: "IFRN",
-        shift: "MANHA",
+        courseName: "Técnico em Informática",
+        shift: "MATUTINO",
     });
 
     assert.equal(pass.name, "Ana Beatriz");
     assert.equal(pass.institution, "IFRN");
+    assert.equal(pass.courseName, "Técnico em Informática");
     assert.equal(pass.shift, "Manhã");
     assert.equal(pass.validity, HOME_STUDENT_PROFILE.validity);
     assert.match(pass.registrationCode, /^BP-\d{4}-0007$/);
     assert.match(pass.verificationCode, /^BP-\d{4}-0007-OK$/);
+
+    const blankCoursePass = toStudentPassProfile({
+        id: 8,
+        name: "Carlos Eduardo",
+        cpf: "123.456.789-01",
+        email: "carlos@escola.edu.br",
+        phone: "",
+        institution: "IFRN",
+        courseName: "   ",
+        shift: "NOTURNO",
+    });
+    assert.equal(blankCoursePass.courseName, undefined);
 });
 
 const AuthCardShellModule = await jiti.import("../components/AuthCardShell.tsx");
@@ -411,7 +441,8 @@ const sampleProfile = {
     email: "maria@escola.edu.br",
     phone: "(84) 99999-8888",
     institution: "IFRN",
-    shift: "TARDE",
+    courseName: "Técnico em Informática",
+    shift: "VESPERTINO",
     boardingPoint: "Centro",
 };
 
@@ -422,6 +453,7 @@ const makeProfileViewProps = (overrides = {}) => ({
         email: sampleProfile.email,
         phone: sampleProfile.phone,
         institution: sampleProfile.institution,
+        courseName: sampleProfile.courseName,
         shift: sampleProfile.shift,
         boardingPoint: sampleProfile.boardingPoint,
     },
@@ -557,7 +589,7 @@ test("updateUserProfile rejects duplicate email owned by another user while allo
             cpf: "111.111.111-11",
             email: "a@escola.edu.br",
             institution: "IFRN",
-            shift: "MANHA",
+            shift: "MATUTINO",
             password: "passwordA",
         },
         storage
@@ -568,7 +600,7 @@ test("updateUserProfile rejects duplicate email owned by another user while allo
             cpf: "222.222.222-22",
             email: "b@escola.edu.br",
             institution: "IFRN",
-            shift: "TARDE",
+            shift: "VESPERTINO",
             password: "passwordB",
         },
         storage
@@ -583,7 +615,8 @@ test("updateUserProfile rejects duplicate email owned by another user while allo
                     email: "B@escola.edu.br",
                     phone: "",
                     institution: "IFRN",
-                    shift: "MANHA",
+                    courseName: "Técnico em TI",
+                    shift: "MATUTINO",
                 },
                 storage
             ),
@@ -597,7 +630,8 @@ test("updateUserProfile rejects duplicate email owned by another user while allo
             email: "A@escola.edu.br",
             phone: "",
             institution: "IFRN",
-            shift: "MANHA",
+            courseName: "Técnico em TI",
+            shift: "MATUTINO",
         },
         storage
     );
@@ -623,7 +657,7 @@ test("users service preserves registered and updated profiles when only setItem 
                 cpf: "333.333.333-33",
                 email: "quota@escola.edu.br",
                 institution: "ETEC",
-                shift: "NOITE",
+                shift: "NOTURNO",
                 password: "senha-quota-demo",
             },
             quotaStorage
@@ -639,7 +673,8 @@ test("users service preserves registered and updated profiles when only setItem 
                 email: "quota@escola.edu.br",
                 phone: "(84) 98888-7777",
                 institution: "ETEC",
-                shift: "MANHA",
+                courseName: "Técnico em Administração",
+                shift: "MATUTINO",
             },
             quotaStorage
         );
@@ -661,7 +696,7 @@ test("demo login with unregistered email or dummy CPF does not block subsequent 
             cpf: "000.000.000-00",
             email: "teste@escola.edu.br",
             institution: "IFRN",
-            shift: "NOITE",
+            shift: "NOTURNO",
             password: "realPassword123",
         },
         storage
@@ -687,4 +722,364 @@ const UserProfilePage = UserProfilePageModule.default ?? UserProfilePageModule;
 test("UserProfilePage renders initial loading state within App Router navigation context", () => {
     const html = renderWithNavigation(React.createElement(UserProfilePage), { pathname: "/user" });
     assert.match(html, /role="status"/);
+});
+
+test("StudyShift helpers normalize legacy shift values and reject invalid strings", () => {
+    assert.equal(isStudyShift("MATUTINO"), true);
+    assert.equal(isStudyShift("VESPERTINO"), true);
+    assert.equal(isStudyShift("NOTURNO"), true);
+    assert.equal(isStudyShift("MANHA"), false);
+
+    assert.equal(normalizeStudyShift("MATUTINO"), "MATUTINO");
+    assert.equal(normalizeStudyShift("vespertino"), "VESPERTINO");
+    assert.equal(normalizeStudyShift("  noturno "), "NOTURNO");
+    assert.equal(normalizeStudyShift("MANHA"), "MATUTINO");
+    assert.equal(normalizeStudyShift("manhã"), "MATUTINO");
+    assert.equal(normalizeStudyShift("TARDE"), "VESPERTINO");
+    assert.equal(normalizeStudyShift("noite"), "NOTURNO");
+    assert.equal(normalizeStudyShift("INTEGRAL"), null);
+    assert.equal(normalizeStudyShift(""), null);
+    assert.equal(normalizeStudyShift(null), null);
+});
+
+test("normalizeSchoolText collapses repeated whitespace and trims edges", () => {
+    assert.equal(normalizeSchoolText("  IFRN   Campus   Central  "), "IFRN Campus Central");
+    assert.equal(normalizeSchoolText("   "), "");
+});
+
+test("validateStudentProfileInput and validateProfileUpdateInput enforce required, 160-char max, and pt-BR messages", () => {
+    assert.equal(STUDENT_PROFILE_TEXT_MAX_LENGTH, 160);
+
+    const blankErrors = validateStudentProfileInput({
+        instituteName: "   ",
+        courseName: " \t ",
+        shift: "",
+    });
+    assert.ok(blankErrors.institution);
+    assert.ok(blankErrors.courseName);
+    assert.ok(blankErrors.shift);
+
+    const exact160 = "A".repeat(160);
+    const padded160 = `  ${"A".repeat(80)}   ${"B".repeat(79)}  `;
+    assert.equal(normalizeSchoolText(padded160).length, 160);
+    assert.deepEqual(
+        validateStudentProfileInput({
+            instituteName: padded160,
+            courseName: exact160,
+            shift: "MATUTINO",
+        }),
+        {}
+    );
+
+    const over160 = "A".repeat(161);
+    const studentOverErrors = validateStudentProfileInput({
+        instituteName: over160,
+        courseName: over160,
+        shift: "VESPERTINO",
+    });
+    assert.ok(studentOverErrors.institution);
+    assert.ok(studentOverErrors.courseName);
+    assert.match(studentOverErrors.institution, /160/);
+    assert.match(studentOverErrors.courseName, /160/);
+
+    const profileOverErrors = validateProfileUpdateInput({
+        name: "Ana Beatriz",
+        email: "ana@escola.edu.br",
+        phone: "",
+        institution: over160,
+        courseName: over160,
+        shift: "NOTURNO",
+    });
+    assert.ok(profileOverErrors.institution);
+    assert.ok(profileOverErrors.courseName);
+
+    const signUpOverErrors = validateSignUpInput({
+        name: "Ana Beatriz",
+        cpf: "123.456.789-01",
+        email: "ana@escola.edu.br",
+        institution: over160,
+        courseName: over160,
+        shift: "MATUTINO",
+        password: "password123",
+        confirmPassword: "password123",
+    });
+    assert.ok(signUpOverErrors.institution);
+    assert.ok(signUpOverErrors.courseName);
+});
+
+test("mapStudentProfileFieldErrors maps backend field keys to form keys", () => {
+    assert.deepEqual(
+        mapStudentProfileFieldErrors({
+            instituteName: "Err1",
+            courseName: "Err2",
+            shift: "Err3",
+        }),
+        {
+            institution: "Err1",
+            courseName: "Err2",
+            shift: "Err3",
+        }
+    );
+});
+
+test("getUserProfile transparently migrates legacy localStorage shift and missing courseName", async () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+        USER_PROFILES_STORAGE_KEY,
+        JSON.stringify([
+            {
+                profile: {
+                    id: 99,
+                    name: "Estudante Legado",
+                    cpf: "123.456.789-01",
+                    email: "legado@escola.edu.br",
+                    phone: "",
+                    institution: "IFRN",
+                    shift: "TARDE",
+                },
+            },
+        ])
+    );
+
+    const loaded = await getUserProfile(99, storage);
+    assert.equal(loaded.shift, "VESPERTINO");
+    assert.equal(loaded.courseName, "");
+});
+
+test("getStudentProfile handles 200, 404 without console.error, and rethrows 500/offline errors", async () => {
+    const originalGet = api.get;
+    const originalConsoleError = console.error;
+    const consoleErrors = [];
+    console.error = (...args) => consoleErrors.push(args);
+
+    try {
+        const sampleStudent = {
+            id: 10,
+            userId: 1,
+            instituteName: "IFRN",
+            courseName: "Técnico em TI",
+            shift: "MATUTINO",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+        };
+        let requestedUrl = "";
+        api.get = async (url) => {
+            requestedUrl = url;
+            return { data: sampleStudent };
+        };
+
+        const found = await getStudentProfile(1);
+        assert.equal(requestedUrl, "/students/1/profile");
+        assert.deepEqual(found, sampleStudent);
+
+        api.get = async () => {
+            throw { isAxiosError: true, response: { status: 404, data: {} } };
+        };
+        const notFound = await getStudentProfile(1);
+        assert.equal(notFound, null);
+        assert.equal(consoleErrors.length, 0);
+
+        api.get = async () => {
+            throw { isAxiosError: true, response: { status: 500, data: { error: "Erro interno" } } };
+        };
+        await assert.rejects(() => getStudentProfile(1));
+
+        api.get = async () => {
+            throw { isAxiosError: true, message: "Network Error" };
+        };
+        await assert.rejects(() => getStudentProfile(1));
+    } finally {
+        api.get = originalGet;
+        console.error = originalConsoleError;
+    }
+});
+
+test("upsertStudentProfile normalizes payload and sends PUT /students/:id/profile", async () => {
+    const originalPut = api.put;
+
+    try {
+        let calledUrl = "";
+        let sentPayload = null;
+        const expectedResponse = {
+            id: 10,
+            userId: 1,
+            instituteName: "IFRN Central",
+            courseName: "Técnico em TI",
+            shift: "MATUTINO",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-02T00:00:00Z",
+        };
+
+        api.put = async (url, payload) => {
+            calledUrl = url;
+            sentPayload = payload;
+            return { data: expectedResponse };
+        };
+
+        const result = await upsertStudentProfile(1, {
+            instituteName: "  IFRN   Central ",
+            courseName: "  Técnico  em  TI ",
+            shift: "MATUTINO",
+        });
+
+        assert.equal(calledUrl, "/students/1/profile");
+        assert.deepEqual(sentPayload, {
+            instituteName: "IFRN Central",
+            courseName: "Técnico em TI",
+            shift: "MATUTINO",
+        });
+        assert.deepEqual(result, expectedResponse);
+    } finally {
+        api.put = originalPut;
+    }
+});
+
+test("consolidation guard: no standalone student(s) routes or modules exist", () => {
+    const forbiddenPaths = [
+        "app/students",
+        "services/student.ts",
+        "services/students.ts",
+        "types/student.ts",
+        "types/students.ts",
+        "lib/student.ts",
+        "lib/students.ts",
+    ];
+    for (const target of forbiddenPaths) {
+        assert.equal(fs.existsSync(target), false, `Forbidden path exists: ${target}`);
+    }
+});
+
+test("UserProfileView renders Curso / Série input, summary courseName, error wiring, incomplete guidance, and non-blocking studentProfileError", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                errors: {
+                    courseName: "Informe seu curso ou série.",
+                },
+            })
+        )
+    );
+
+    assert.ok(html.includes("Curso / Série"));
+    assert.match(html, /id="profile-course"/);
+    assert.ok(html.includes("Ex.: Ensino Médio, Técnico em Informática, Engenharia"));
+    assert.ok(html.includes("Técnico em Informática"));
+    assert.match(
+        html,
+        /<input[^>]*id="profile-course"[^>]*aria-invalid="true"[^>]*aria-describedby="profile-course-error"/
+    );
+    assert.match(html, /id="profile-course-error"[^>]*>Informe seu curso ou série\.</);
+
+    const incompleteHtml = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                isStudentProfileIncomplete: true,
+            })
+        )
+    );
+    assert.match(
+        incompleteHtml,
+        /role="status"[^>]*>[\s\S]*?Complete seus dados escolares para liberar a emissão da carteirinha digital\./
+    );
+    assert.match(incompleteHtml, /<form[\s\S]*id="profile-course"/);
+
+    const studentErrorHtml = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                isStudentProfileIncomplete: true,
+                studentProfileError: "Não foi possível carregar seus dados escolares.",
+            })
+        )
+    );
+    assert.match(
+        studentErrorHtml,
+        /role="alert"[^>]*>[\s\S]*?Não foi possível carregar seus dados escolares\.[\s\S]*?Tentar novamente/
+    );
+    assert.doesNotMatch(
+        studentErrorHtml,
+        /Complete seus dados escolares para liberar a emissão da carteirinha digital\./
+    );
+    assert.match(studentErrorHtml, /<form[\s\S]*id="profile-course"/);
+});
+
+test("SignUpPage renders StudyShift options and optional Curso / Série field", () => {
+    const html = renderWithNavigation(React.createElement(SignUpPage), { pathname: "/user/sign-up" });
+
+    assert.match(html, /<option value="MATUTINO">Manhã<\/option>/);
+    assert.match(html, /<option value="VESPERTINO">Tarde<\/option>/);
+    assert.match(html, /<option value="NOTURNO">Noite<\/option>/);
+    assert.ok(html.includes("Curso / Série"));
+    assert.match(html, /id="signup-course"/);
+});
+
+test("app/user/page.tsx and app/home/page.tsx satisfy Student Profile API integration contracts", () => {
+    const userPageSource = fs.readFileSync("app/user/page.tsx", "utf8");
+    const homePageSource = fs.readFileSync("app/home/page.tsx", "utf8");
+
+    assert.match(userPageSource, /getStudentProfile/);
+    assert.match(userPageSource, /upsertStudentProfile/);
+    assert.match(userPageSource, /parseApiError/);
+    assert.match(userPageSource, /mapStudentProfileFieldErrors/);
+    assert.match(userPageSource, /isStudyShift/);
+    assert.match(userPageSource, /React\.SubmitEvent<HTMLFormElement>/);
+    assert.doesNotMatch(userPageSource, /FormEvent/);
+    assert.doesNotMatch(userPageSource, /universit|faculdade/i);
+    assert.doesNotMatch(userPageSource, /:\s*any\b|\bas\s+any\b/);
+
+    assert.match(homePageSource, /Promise\.allSettled\([\s\S]*?getStudentProfile/);
+});
+
+test("applyPersistedStudentProfile reconciles school fields while preserving account fields, and app/user/page.tsx reconciles before updateUserProfile", () => {
+    const baseProfile = {
+        id: 7,
+        name: "Ana Beatriz",
+        cpf: "123.456.789-01",
+        email: "ana@escola.edu.br",
+        phone: "(84) 99999-8888",
+        institution: "Escola Antiga",
+        courseName: "Curso Antigo",
+        shift: "MATUTINO",
+        boardingPoint: "Praça Central",
+    };
+
+    const persistedStudent = {
+        id: 99,
+        userId: 7,
+        instituteName: "IFRN Campus Natal",
+        courseName: "Técnico em Informática",
+        shift: "NOTURNO",
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-02T00:00:00Z",
+    };
+
+    const reconciled = applyPersistedStudentProfile(baseProfile, persistedStudent);
+    assert.deepEqual(reconciled, {
+        ...baseProfile,
+        institution: "IFRN Campus Natal",
+        courseName: "Técnico em Informática",
+        shift: "NOTURNO",
+    });
+    assert.notEqual(reconciled, baseProfile);
+
+    const userPageSource = fs.readFileSync("app/user/page.tsx", "utf8");
+    const submitStart = userPageSource.indexOf("const handleSubmit");
+    const submitEnd = userPageSource.indexOf("const handleLogout");
+    assert.ok(submitStart !== -1 && submitEnd !== -1);
+    const submitBlock = userPageSource.slice(submitStart, submitEnd);
+
+    const upsertIdx = submitBlock.indexOf("await upsertStudentProfile");
+    const updateIdx = submitBlock.indexOf("await updateUserProfile");
+    assert.ok(upsertIdx !== -1 && updateIdx !== -1 && upsertIdx < updateIdx);
+
+    const betweenUpsertAndUpdate = submitBlock.slice(upsertIdx, updateIdx);
+    assert.match(betweenUpsertAndUpdate, /if\s*\(\s*!mountedRef\.current\s*\)/);
+    assert.match(betweenUpsertAndUpdate, /setIsStudentProfileIncomplete\(false\)/);
+    assert.match(betweenUpsertAndUpdate, /setStudentProfileError\(null\)/);
+    assert.match(betweenUpsertAndUpdate, /applyPersistedStudentProfile\(/);
+    assert.match(betweenUpsertAndUpdate, /savedStudent\.instituteName/);
+    assert.match(betweenUpsertAndUpdate, /savedStudent\.courseName/);
+    assert.match(betweenUpsertAndUpdate, /savedStudent\.shift/);
 });

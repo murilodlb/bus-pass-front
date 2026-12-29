@@ -7,10 +7,14 @@ import { BackendDocumentCode, DocumentType } from "@/types/document";
 import { FormErrors } from "@/types/form";
 import {
     DOCUMENT_FORM_OPTIONS,
+    isMandatoryDocumentCode,
+    mapDocumentApiFieldErrors,
     normalizeDocumentCode,
+    normalizeDocumentDisplayStatus,
     validateDocumentFile,
     validateDocumentSubmission,
 } from "@/lib/documents";
+import { parseApiError } from "@/lib/api-errors";
 import { getCurrentUserId } from "@/lib/session";
 
 interface DocumentFormProps {
@@ -33,6 +37,16 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
     const [errors, setErrors] = useState<FormErrors>({});
 
     const existingFileName = document?.fileName ?? null;
+    const normalizedDocumentStatus = document
+        ? normalizeDocumentDisplayStatus(document.status)
+        : null;
+    const rejectionReason =
+        normalizedDocumentStatus === "REJEITADO"
+            ? document?.rejectionReason?.trim() ?? ""
+            : "";
+    const showApprovedMandatoryWarning =
+        normalizedDocumentStatus === "APROVADO" &&
+        isMandatoryDocumentCode(document?.type);
 
     const applySelectedFile = (selectedFile: File | undefined) => {
         setErrors((prev) => ({ ...prev, file: undefined, global: undefined }));
@@ -104,7 +118,15 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
             router.refresh();
         } catch (err) {
             console.error("Erro na comunicação com a API:", err);
-            setErrors({ global: "Ocorreu um erro ao enviar o documento. Tente novamente." });
+            const parsed = parseApiError(
+                err,
+                "Ocorreu um erro ao enviar o documento. Tente novamente."
+            );
+            const fieldErrors = mapDocumentApiFieldErrors(parsed.fields);
+            setErrors({
+                ...fieldErrors,
+                global: parsed.message,
+            });
         } finally {
             setIsLoading(false);
         }
@@ -125,6 +147,30 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
                 </h1>
                 <p className="text-body mt-1">Envie seus comprovantes em formato PDF ou Imagem.</p>
             </div>
+
+            {rejectionReason && (
+                <div
+                    role="alert"
+                    className="mb-6 p-4 bg-red-500/10 border border-red-500/40 rounded-base text-red-700 dark:text-red-300 text-sm"
+                >
+                    <p className="font-semibold">Motivo da rejeição:</p>
+                    <p className="mt-1">{rejectionReason}</p>
+                </div>
+            )}
+
+            {showApprovedMandatoryWarning && (
+                <div
+                    role="status"
+                    className="mb-6 p-4 bg-amber-500/10 border border-amber-500/40 rounded-base text-amber-800 dark:text-amber-200 text-sm"
+                >
+                    <p className="font-semibold">Atenção ao reenviar documento aprovado:</p>
+                    <p className="mt-1">
+                        Ao reenviar um documento obrigatório já aprovado, ele voltará para
+                        &quot;Em Análise&quot; e seu passe ativo será temporariamente suspenso
+                        até a nova aprovação.
+                    </p>
+                </div>
+            )}
 
             <form
                 onSubmit={handleSubmit}
@@ -157,7 +203,11 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
                             </option>
                         ))}
                     </select>
-                    {errors.type && <p className="text-status-rejected text-xs mt-1">{errors.type}</p>}
+                    {errors.type && (
+                        <p className="text-status-rejected dark:text-red-300 text-xs mt-1">
+                            {errors.type}
+                        </p>
+                    )}
                 </div>
 
                 <div className="mb-6">
@@ -224,12 +274,17 @@ const DocumentForm = ({ document }: DocumentFormProps) => {
                         />
                     </label>
                     {errors.file && (
-                        <p className="text-status-rejected text-xs mt-2 font-medium">{errors.file}</p>
+                        <p className="text-status-rejected dark:text-red-300 text-xs mt-2 font-medium">
+                            {errors.file}
+                        </p>
                     )}
                 </div>
 
                 {errors.global && (
-                    <div className="mb-6 p-3 bg-red-500/10 border border-red-500/50 rounded-base text-status-rejected text-sm flex items-start gap-2">
+                    <div
+                        role="alert"
+                        className="mb-6 p-3 bg-red-500/10 border border-red-500/50 rounded-base text-red-700 dark:text-red-300 text-sm flex items-start gap-2"
+                    >
                         <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path
                                 strokeLinecap="round"

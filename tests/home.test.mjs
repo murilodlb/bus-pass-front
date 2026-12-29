@@ -495,3 +495,257 @@ test("selectMunicipalTrips sorts chronologically with invalid timestamps last", 
         [3, 4, 1, 2]
     );
 });
+
+test("DigitalPassModal renders live QRCodeSVG, courseName, formatted validUntil, pulse indicator, and verification link when ATIVA", () => {
+    const sampleCode = "qr-demo-123";
+    const activeCredential = {
+        id: 10,
+        userId: 1,
+        qrCodeToken: sampleCode,
+        status: "ATIVA",
+        issuedAt: "2026-01-10T08:00:00Z",
+        validUntil: "2026-12-31T23:59:59Z",
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(DigitalPassModal, {
+            isOpen: true,
+            onClose: () => {},
+            profile: {
+                ...HOME_STUDENT_PROFILE,
+                courseName: "Técnico em Informática",
+            },
+            credential: activeCredential,
+        })
+    );
+
+    assert.match(html, /bg-white[^>]*>[\s\S]*?<svg/);
+    assert.ok(html.includes("Técnico em Informática"));
+    assert.ok(html.includes("31/12/2026"));
+    assert.match(html, /animate-pulse/);
+    assert.match(html, /Ativa/);
+    assert.match(html, /<a[^>]*href="\/verify\/qr-demo-123"[^>]*>Testar validação<\/a>/);
+    assert.doesNotMatch(html, /QR Code ilustrativo/);
+});
+
+test("DigitalPassModal renders Revogada badge, revocationReason, and omits QR SVG and verification link when REVOGADA", () => {
+    const revokedCredential = {
+        id: 11,
+        userId: 1,
+        qrCodeToken: "qr-revoked-456",
+        status: "REVOGADA",
+        issuedAt: "2026-01-10T08:00:00Z",
+        validUntil: "2026-12-31T23:59:59Z",
+        revocationReason: "Matrícula trancada junto à instituição.",
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(DigitalPassModal, {
+            isOpen: true,
+            onClose: () => {},
+            profile: {
+                ...HOME_STUDENT_PROFILE,
+                courseName: "Técnico em Informática",
+            },
+            credential: revokedCredential,
+        })
+    );
+
+    assert.match(html, /Revogada/);
+    assert.ok(html.includes("Matrícula trancada junto à instituição."));
+    assert.doesNotMatch(html, /<div[^>]*bg-white[^>]*>[\s\S]*?<svg/);
+    assert.doesNotMatch(html, /Testar validação/);
+    assert.doesNotMatch(html, /\/verify\/qr-revoked-456/);
+});
+
+test("HomeDashboardView renders Eligibility Checklist when credentialStatus is ineligible", () => {
+    const ineligibleStatus = {
+        userId: 1,
+        eligible: false,
+        profileCompleted: false,
+        documentRequirements: [
+            { type: "RG", status: "APROVADO" },
+            {
+                type: "COMPROVANTE_RESIDENCIA",
+                status: "REJEITADO",
+                rejectionReason: "Documento ilegível, envie nova foto.",
+            },
+            { type: "DECLARACAO_DA_INSTITUICAO", status: "NAO_ENVIADO" },
+        ],
+        missingRequirements: ["PROFILE", "COMPROVANTE_RESIDENCIA", "DECLARACAO_DA_INSTITUICAO"],
+        credential: null,
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ credentialStatus: ineligibleStatus })
+        )
+    );
+
+    assert.match(html, /href="\/user"/);
+    assert.ok(html.includes("RG ou CPF"));
+    assert.ok(html.includes("Comprovante de residência"));
+    assert.ok(html.includes("Declaração de vínculo"));
+    assert.ok(html.includes("Aprovado"));
+    assert.ok(html.includes("Rejeitado"));
+    assert.ok(html.includes("Pendente de Envio"));
+    assert.ok(html.includes("Documento ilegível, envie nova foto."));
+    assert.match(html, /href="\/documents\/new\?type=DECLARACAO_DA_INSTITUICAO"/);
+    assert.match(html, /href="\/documents"/);
+    assert.doesNotMatch(html, /Ver Carteirinha Digital/);
+});
+
+test("HomeDashboardView renders active credential card, modal button, and Testar validação link when ATIVA", () => {
+    const qrCodeId = "qr-active-789";
+    const activeStatus = {
+        userId: 1,
+        eligible: true,
+        profileCompleted: true,
+        documentRequirements: [
+            { type: "RG", status: "APROVADO" },
+            { type: "COMPROVANTE_RESIDENCIA", status: "APROVADO" },
+            { type: "DECLARACAO_DA_INSTITUICAO", status: "APROVADO" },
+        ],
+        missingRequirements: [],
+        credential: {
+            id: 21,
+            userId: 1,
+            qrCodeToken: qrCodeId,
+            status: "ATIVA",
+            issuedAt: "2026-01-10T08:00:00Z",
+            validUntil: "2026-12-31T23:59:59Z",
+        },
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ credentialStatus: activeStatus })
+        )
+    );
+
+    assert.match(html, /Carteirinha Estudantil Liberada/);
+    assert.match(html, /<button[^>]*>Ver Carteirinha Digital<\/button>/);
+    assert.match(html, /<a[^>]*href="\/verify\/qr-active-789"[^>]*>Testar validação<\/a>/);
+});
+
+test("HomeDashboardView renders Carteirinha Revogada, revocationReason, omits active CTA, and links to /documents", () => {
+    const revokedStatus = {
+        userId: 1,
+        eligible: false,
+        profileCompleted: true,
+        documentRequirements: [
+            { type: "RG", status: "APROVADO" },
+            { type: "COMPROVANTE_RESIDENCIA", status: "APROVADO" },
+            { type: "DECLARACAO_DA_INSTITUICAO", status: "APROVADO" },
+        ],
+        missingRequirements: [],
+        credential: {
+            id: 22,
+            userId: 1,
+            qrCodeToken: "qr-revoked-999",
+            status: "REVOGADA",
+            issuedAt: "2026-01-10T08:00:00Z",
+            validUntil: "2026-12-31T23:59:59Z",
+            revocationReason: "Documentação suspensa pela secretaria.",
+        },
+    };
+
+    const html = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ credentialStatus: revokedStatus })
+        )
+    );
+
+    assert.match(html, /Carteirinha Revogada/);
+    assert.ok(html.includes("Documentação suspensa pela secretaria."));
+    assert.doesNotMatch(html, /Ver Carteirinha Digital/);
+    assert.doesNotMatch(html, /Testar validação/);
+    assert.match(html, /href="\/documents"/);
+});
+
+test("app/home/page.tsx satisfies live credential fetching and focus/visibilitychange refresh contracts", () => {
+    const source = fs.readFileSync("app/home/page.tsx", "utf8");
+    assert.match(source, /getStudentCredentialStatus/);
+    assert.match(source, /addEventListener\(\s*["']focus["']/);
+    assert.match(source, /removeEventListener\(\s*["']focus["']/);
+    assert.match(source, /addEventListener\(\s*["']visibilitychange["']/);
+    assert.match(source, /removeEventListener\(\s*["']visibilitychange["']/);
+    assert.match(source, /allowDemoFallback=\{!credentialStatus\}/);
+    assert.match(source, /credentialResult\.value\.credential === null[\s\S]*?setIsPassModalOpen\(false\)/);
+    assert.doesNotMatch(source, /FormEvent/);
+    assert.doesNotMatch(source, /:\s*any\b|\bas\s+any\b/);
+    assert.doesNotMatch(source, /universit|faculdade/i);
+});
+
+test("DigitalPassModal omits demo fallback and Ativa badge when credential is null and allowDemoFallback is false", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(DigitalPassModal, {
+            isOpen: true,
+            onClose: () => {},
+            profile: HOME_STUDENT_PROFILE,
+            credential: null,
+            allowDemoFallback: false,
+        })
+    );
+
+    assert.ok(!html.includes("QR Code ilustrativo (modo demonstração)"));
+    assert.doesNotMatch(html, />Ativa</);
+    assert.ok(html.includes("Carteirinha digital indisponível"));
+});
+
+test("HomeDashboardView renders Carteirinha revogada or Carteirinha expirada quick badge instead of 3/3 aprovados when REVOGADA or EXPIRADA", () => {
+    const baseDocs = [
+        { type: "RG", status: "APROVADO" },
+        { type: "COMPROVANTE_RESIDENCIA", status: "APROVADO" },
+        { type: "DECLARACAO_DA_INSTITUICAO", status: "APROVADO" },
+    ];
+
+    const revokedStatus = {
+        userId: 1,
+        eligible: false,
+        profileCompleted: true,
+        documentRequirements: baseDocs,
+        missingRequirements: [],
+        credential: {
+            id: 22,
+            userId: 1,
+            qrCodeToken: "qr-revoked-999",
+            status: "REVOGADA",
+            issuedAt: "2026-01-10T08:00:00Z",
+            validUntil: "2026-12-31T23:59:59Z",
+            revocationReason: "Documentação suspensa pela secretaria.",
+        },
+    };
+
+    const revokedHtml = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ credentialStatus: revokedStatus })
+        )
+    );
+
+    assert.ok(revokedHtml.includes("Carteirinha revogada"));
+    assert.ok(!revokedHtml.includes("3/3 aprovados"));
+
+    const expiredStatus = {
+        ...revokedStatus,
+        credential: {
+            ...revokedStatus.credential,
+            status: "EXPIRADA",
+            revocationReason: undefined,
+        },
+    };
+
+    const expiredHtml = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ credentialStatus: expiredStatus })
+        )
+    );
+
+    assert.ok(expiredHtml.includes("Carteirinha expirada"));
+    assert.ok(!expiredHtml.includes("3/3 aprovados"));
+});

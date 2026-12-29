@@ -1,19 +1,37 @@
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import { FormErrors } from "@/types/form";
 import { StudentPassProfile } from "@/types/home";
-import { ShiftOption, UserProfile } from "@/types/user";
+import { StudentProfile, StudyShift, UserProfile } from "@/types/user";
 
-export const SHIFT_OPTION_LABELS: Record<ShiftOption, string> = {
-    MANHA: "Manhã",
-    TARDE: "Tarde",
-    NOITE: "Noite",
+export const STUDENT_PROFILE_TEXT_MAX_LENGTH = 160;
+
+export const SHIFT_OPTION_LABELS: Record<StudyShift, string> = {
+    MATUTINO: "Manhã",
+    VESPERTINO: "Tarde",
+    NOTURNO: "Noite",
 };
 
-export const SHIFT_SELECT_OPTIONS: ReadonlyArray<{ value: ShiftOption; label: string }> = [
-    { value: "MANHA", label: SHIFT_OPTION_LABELS.MANHA },
-    { value: "TARDE", label: SHIFT_OPTION_LABELS.TARDE },
-    { value: "NOITE", label: SHIFT_OPTION_LABELS.NOITE },
+export const SHIFT_SELECT_OPTIONS: ReadonlyArray<{ value: StudyShift; label: string }> = [
+    { value: "MATUTINO", label: SHIFT_OPTION_LABELS.MATUTINO },
+    { value: "VESPERTINO", label: SHIFT_OPTION_LABELS.VESPERTINO },
+    { value: "NOTURNO", label: SHIFT_OPTION_LABELS.NOTURNO },
 ];
+
+const LEGACY_SHIFT_MAP: Record<string, StudyShift> = {
+    MATUTINO: "MATUTINO",
+    MANHA: "MATUTINO",
+    "MANHÃ": "MATUTINO",
+    VESPERTINO: "VESPERTINO",
+    TARDE: "VESPERTINO",
+    NOTURNO: "NOTURNO",
+    NOITE: "NOTURNO",
+};
+
+const STUDENT_PROFILE_FIELD_MAP: Record<string, string> = {
+    instituteName: "institution",
+    courseName: "courseName",
+    shift: "shift",
+};
 
 const PORTUGUESE_PREPOSITIONS = new Set(["de", "da", "do", "das", "dos", "e"]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -77,8 +95,77 @@ export function isValidEmail(email: string): boolean {
     return EMAIL_PATTERN.test(email.trim());
 }
 
-function isShiftOption(value: string): value is ShiftOption {
-    return value === "MANHA" || value === "TARDE" || value === "NOITE";
+export function isStudyShift(value: string): value is StudyShift {
+    return value === "MATUTINO" || value === "VESPERTINO" || value === "NOTURNO";
+}
+
+export function normalizeStudyShift(raw: unknown): StudyShift | null {
+    if (typeof raw !== "string") {
+        return null;
+    }
+    const key = raw.trim().toUpperCase();
+    return LEGACY_SHIFT_MAP[key] ?? null;
+}
+
+export function normalizeSchoolText(value: string): string {
+    return value.trim().replace(/\s+/g, " ");
+}
+
+function validateSchoolFields(
+    input: { institution: string; courseName?: string; shift: string },
+    options: { requireCourseName: boolean }
+): FormErrors {
+    const errors: FormErrors = {};
+    const normalizedInstitution = normalizeSchoolText(input.institution);
+
+    if (!normalizedInstitution) {
+        errors.institution = "Informe sua instituição de ensino.";
+    } else if (normalizedInstitution.length > STUDENT_PROFILE_TEXT_MAX_LENGTH) {
+        errors.institution = `A instituição de ensino deve ter no máximo ${STUDENT_PROFILE_TEXT_MAX_LENGTH} caracteres.`;
+    }
+
+    if (input.courseName !== undefined) {
+        const normalizedCourse = normalizeSchoolText(input.courseName);
+        if (options.requireCourseName && !normalizedCourse) {
+            errors.courseName = "Informe seu curso ou série.";
+        } else if (normalizedCourse.length > STUDENT_PROFILE_TEXT_MAX_LENGTH) {
+            errors.courseName = `O curso deve ter no máximo ${STUDENT_PROFILE_TEXT_MAX_LENGTH} caracteres.`;
+        }
+    } else if (options.requireCourseName) {
+        errors.courseName = "Informe seu curso ou série.";
+    }
+
+    if (!isStudyShift(input.shift)) {
+        errors.shift = "Selecione um turno.";
+    }
+
+    return errors;
+}
+
+export function validateStudentProfileInput(input: {
+    instituteName: string;
+    courseName: string;
+    shift: string;
+}): FormErrors {
+    return validateSchoolFields(
+        {
+            institution: input.instituteName,
+            courseName: input.courseName,
+            shift: input.shift,
+        },
+        { requireCourseName: true }
+    );
+}
+
+export function mapStudentProfileFieldErrors(fields: Record<string, string>): FormErrors {
+    const mapped: FormErrors = {};
+    for (const [key, message] of Object.entries(fields)) {
+        const targetKey = STUDENT_PROFILE_FIELD_MAP[key];
+        if (targetKey && message) {
+            mapped[targetKey] = message;
+        }
+    }
+    return mapped;
 }
 
 export function validateLoginInput(input: { email: string; password: string }): FormErrors {
@@ -99,11 +186,21 @@ export function validateSignUpInput(input: {
     cpf: string;
     email: string;
     institution: string;
+    courseName?: string;
     shift: string;
     password: string;
     confirmPassword: string;
 }): FormErrors {
-    const errors: FormErrors = {};
+    const errors: FormErrors = {
+        ...validateSchoolFields(
+            {
+                institution: input.institution,
+                courseName: input.courseName,
+                shift: input.shift,
+            },
+            { requireCourseName: false }
+        ),
+    };
 
     if (input.name.trim().length < 2) {
         errors.name = "Informe seu nome completo.";
@@ -113,12 +210,6 @@ export function validateSignUpInput(input: {
     }
     if (!isValidEmail(input.email)) {
         errors.email = "Informe um e-mail válido.";
-    }
-    if (!input.institution.trim()) {
-        errors.institution = "Informe sua instituição de ensino.";
-    }
-    if (!isShiftOption(input.shift)) {
-        errors.shift = "Selecione um turno.";
     }
     if (input.password.length < 6) {
         errors.password = "A senha deve ter pelo menos 6 caracteres.";
@@ -135,9 +226,19 @@ export function validateProfileUpdateInput(input: {
     email: string;
     phone: string;
     institution: string;
+    courseName: string;
     shift: string;
 }): FormErrors {
-    const errors: FormErrors = {};
+    const errors: FormErrors = {
+        ...validateSchoolFields(
+            {
+                institution: input.institution,
+                courseName: input.courseName,
+                shift: input.shift,
+            },
+            { requireCourseName: true }
+        ),
+    };
 
     if (input.name.trim().length < 2) {
         errors.name = "Informe seu nome completo.";
@@ -151,14 +252,20 @@ export function validateProfileUpdateInput(input: {
             errors.phone = "Informe um telefone válido com DDD.";
         }
     }
-    if (!input.institution.trim()) {
-        errors.institution = "Informe sua instituição de ensino.";
-    }
-    if (!isShiftOption(input.shift)) {
-        errors.shift = "Selecione um turno.";
-    }
 
     return errors;
+}
+
+export function applyPersistedStudentProfile(
+    user: UserProfile,
+    student: StudentProfile
+): UserProfile {
+    return {
+        ...user,
+        institution: student.instituteName,
+        courseName: student.courseName,
+        shift: student.shift,
+    };
 }
 
 export function toStudentPassProfile(user: UserProfile): StudentPassProfile {
@@ -169,6 +276,7 @@ export function toStudentPassProfile(user: UserProfile): StudentPassProfile {
     return {
         name: user.name.trim() || HOME_STUDENT_PROFILE.name,
         institution: user.institution.trim() || HOME_STUDENT_PROFILE.institution,
+        courseName: user.courseName?.trim() || undefined,
         shift: SHIFT_OPTION_LABELS[user.shift],
         validity: HOME_STUDENT_PROFILE.validity,
         registrationCode,

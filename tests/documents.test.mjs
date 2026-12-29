@@ -1,20 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import { createTestJiti, renderWithNavigation } from "./helpers/render.mjs";
 
 const jiti = createTestJiti(import.meta.url);
 const {
     MAX_DOCUMENT_FILE_SIZE_BYTES,
+    MAX_REJECTION_REASON_LENGTH,
     normalizeDocumentCode,
+    isMandatoryDocumentCode,
+    normalizeDocumentDisplayStatus,
+    formatDocumentTimestamp,
+    mapDocumentApiFieldErrors,
     validateDocumentFile,
     validateDocumentSubmission,
     mergeDocumentsWithGhosts,
+    resolveDocumentFileUrl,
 } = await jiti.import("../lib/documents.ts");
 const { getCurrentUserId } = await jiti.import("../lib/session.ts");
 const apiModule = await jiti.import("../services/api.ts");
 const api = apiModule.default ?? apiModule;
-const { uploadDocument, updateDocument } = await jiti.import("../services/documents.ts");
+const { stripFormDataContentType, API_BASE_URL } = apiModule;
+const {
+    uploadDocument,
+    updateDocument,
+    rejectDocument,
+    getPendingDocuments,
+} = await jiti.import("../services/documents.ts");
 
 test("normalizeDocumentCode accepts both backend enum codes and AGENTS.md Portuguese labels", () => {
     assert.equal(normalizeDocumentCode("RG"), "RG");
@@ -286,4 +300,386 @@ test("DocumentForm edit mode displays resubmission copy and current file name", 
     assert.match(html, /<h1[^>]*>Reenviar Documento<\/h1>/);
     assert.ok(html.includes("Arquivo atual: rg-antigo.pdf"));
     assert.ok(html.includes("Enviar Novo Arquivo"));
+});
+
+test("rejectDocument omits body when reason is omitted or blank and trims/caps non-empty reason", async () => {
+    const calls = [];
+    const origPut = api.put;
+    api.put = async (url, data) => {
+        calls.push({ url, data });
+        return {
+            data: {
+                id: 12,
+                userId: 1,
+                fileName: "rg.pdf",
+                filePath: "/rg.pdf",
+                status: "REJEITADO",
+                type: "RG",
+            },
+        };
+    };
+
+    try {
+        await rejectDocument(12);
+        await rejectDocument(12, "   ");
+        await rejectDocument(12, "  Documento ilegível  ");
+        await rejectDocument(12, "x".repeat(MAX_REJECTION_REASON_LENGTH + 40));
+
+        assert.equal(calls.length, 4);
+        assert.deepEqual(calls[0], { url: "/documents/12/reject", data: undefined });
+        assert.deepEqual(calls[1], { url: "/documents/12/reject", data: undefined });
+        assert.deepEqual(calls[2], {
+            url: "/documents/12/reject",
+            data: { rejectionReason: "Documento ilegível" },
+        });
+        assert.equal(calls[3].url, "/documents/12/reject");
+        assert.equal(calls[3].data.rejectionReason.length, MAX_REJECTION_REASON_LENGTH);
+    } finally {
+        api.put = origPut;
+    }
+});
+
+test("formatDocumentTimestamp formats valid ISO timestamps and rejects invalid or impossible dates", () => {
+    assert.equal(formatDocumentTimestamp("2026-12-29T10:05:00"), "29/12/2026 10:05");
+    assert.equal(formatDocumentTimestamp("2026-12-29T14:30:45.123"), "29/12/2026 14:30");
+    assert.equal(formatDocumentTimestamp(null), null);
+    assert.equal(formatDocumentTimestamp(""), null);
+    assert.equal(formatDocumentTimestamp("invalid"), null);
+    assert.equal(formatDocumentTimestamp("2026-02-31T10:00:00"), null);
+});
+
+test("mergeDocumentsWithGhosts prefers newer uploadedAt over id, falls back to id, trims rejectionReason, and preserves metadata", () => {
+    const merged = mergeDocumentsWithGhosts([
+        {
+            id: 50,
+            userId: 1,
+            type: "RG",
+            fileName: "rg-older-higher-id.pdf",
+            filePath: "/rg-old.pdf",
+            status: "REJEITADO",
+            storageProvider: "LOCAL",
+            rejectionReason: "   ",
+            uploadedAt: "2026-12-28T09:00:00",
+            reviewedAt: "2026-12-28T10:00:00",
+        },
+        {
+            id: 12,
+            userId: 1,
+            type: "RG",
+            fileName: "rg-newer-lower-id.pdf",
+            filePath: "/rg-new.pdf",
+            status: "REPROVADO",
+            storageProvider: "GOOGLE_DRIVE",
+            rejectionReason: "  Documento ilegível  ",
+            uploadedAt: "2026-12-29T10:05:00",
+            reviewedAt: "2026-12-29T11:20:00",
+        },
+        {
+            id: 20,
+            userId: 1,
+            type: "COMPROVANTE_RESIDENCIA",
+            fileName: "comp-1.pdf",
+            filePath: "/comp-1.pdf",
+            status: "PENDENTE",
+        },
+        {
+            id: 25,
+            userId: 1,
+            type: "COMPROVANTE_RESIDENCIA",
+            fileName: "comp-2.pdf",
+            filePath: "/comp-2.pdf",
+            status: "APROVADO",
+            storageProvider: "EXTERNAL_URL",
+            rejectionReason: "   ",
+        },
+    ]);
+
+    const rgCard = merged.find((item) => item.code === "RG");
+    assert.ok(rgCard);
+    assert.equal(rgCard.id, 12);
+    assert.equal(rgCard.fileName, "rg-newer-lower-id.pdf");
+    assert.equal(rgCard.status, "REJEITADO");
+    assert.equal(rgCard.storageProvider, "GOOGLE_DRIVE");
+    assert.equal(rgCard.rejectionReason, "Documento ilegível");
+    assert.equal(rgCard.uploadedAt, "2026-12-29T10:05:00");
+    assert.equal(rgCard.reviewedAt, "2026-12-29T11:20:00");
+
+    const compCard = merged.find((item) => item.code === "COMPROVANTE_RESIDENCIA");
+    assert.ok(compCard);
+    assert.equal(compCard.id, 25);
+    assert.equal(compCard.storageProvider, "EXTERNAL_URL");
+    assert.equal(compCard.rejectionReason, null);
+});
+
+test("isMandatoryDocumentCode and normalizeDocumentDisplayStatus classify codes and statuses", () => {
+    assert.equal(isMandatoryDocumentCode("RG"), true);
+    assert.equal(isMandatoryDocumentCode("COMPROVANTE_RESIDENCIA"), true);
+    assert.equal(isMandatoryDocumentCode("DECLARACAO_DA_INSTITUICAO"), true);
+    assert.equal(isMandatoryDocumentCode("OUTROS"), false);
+    assert.equal(isMandatoryDocumentCode("INVALIDO"), false);
+    assert.equal(isMandatoryDocumentCode(null), false);
+
+    assert.equal(normalizeDocumentDisplayStatus("REPROVADO"), "REJEITADO");
+    assert.equal(normalizeDocumentDisplayStatus("APROVADO"), "APROVADO");
+    assert.equal(normalizeDocumentDisplayStatus("PENDENTE"), "PENDENTE");
+});
+
+test("mapDocumentApiFieldErrors maps type, documentType, and file into FormErrors", () => {
+    assert.deepEqual(
+        mapDocumentApiFieldErrors({
+            type: "Tipo inválido.",
+            file: "Arquivo corrompido.",
+        }),
+        {
+            type: "Tipo inválido.",
+            file: "Arquivo corrompido.",
+        }
+    );
+
+    assert.deepEqual(
+        mapDocumentApiFieldErrors({
+            documentType: "Selecione um tipo válido.",
+        }),
+        {
+            type: "Selecione um tipo válido.",
+        }
+    );
+});
+
+test("DocumentsPageView renders rejection callout with WCAG AA contrast and timestamps when available", () => {
+    const docs = mergeDocumentsWithGhosts([
+        {
+            id: 1,
+            userId: 1,
+            type: "RG",
+            fileName: "rg.pdf",
+            filePath: "/rg.pdf",
+            status: "REJEITADO",
+            rejectionReason: "Documento ilegível",
+            uploadedAt: "2026-12-29T10:05:00",
+            reviewedAt: "2026-12-29T11:20:00",
+        },
+        {
+            id: 2,
+            userId: 1,
+            type: "COMPROVANTE_RESIDENCIA",
+            fileName: "residencia.pdf",
+            filePath: "/residencia.pdf",
+            status: "APROVADO",
+            rejectionReason: "Não deve aparecer",
+        },
+        {
+            id: 3,
+            userId: 1,
+            type: "OUTROS",
+            fileName: "outros.pdf",
+            filePath: "/outros.pdf",
+            status: "REJEITADO",
+            rejectionReason: "   ",
+        },
+    ]);
+
+    const html = renderWithNavigation(
+        React.createElement(DocumentsPageView, {
+            documents: docs,
+            isLoading: false,
+            fetchError: null,
+            onRetry: () => {},
+            onNewDocument: () => {},
+            onAttachDocument: () => {},
+            onResubmitDocument: () => {},
+        }),
+        { pathname: "/documents" }
+    );
+
+    assert.ok(html.includes("Motivo da rejeição:"));
+    assert.ok(html.includes("Documento ilegível"));
+    assert.ok(!html.includes("Não deve aparecer"));
+    assert.ok(html.includes("dark:text-red-300"));
+    assert.ok(!html.includes("dark:text-status-rejected"));
+    assert.ok(html.includes("Enviado em 29/12/2026 10:05"));
+    assert.ok(html.includes("Analisado em 29/12/2026 11:20"));
+});
+
+test("DocumentForm renders role=alert rejection banner and role=status suspension warning only for mandatory approved docs", () => {
+    const rejectedHtml = renderWithNavigation(
+        React.createElement(DocumentForm, {
+            document: {
+                id: 7,
+                userId: 1,
+                type: "RG",
+                fileName: "rg.pdf",
+                filePath: "/rg.pdf",
+                status: "REJEITADO",
+                rejectionReason: "Foto cortada",
+            },
+        }),
+        { pathname: "/documents/7/edit", params: { id: "7" } }
+    );
+    assert.match(rejectedHtml, /role="alert"/);
+    assert.ok(rejectedHtml.includes("Motivo da rejeição:"));
+    assert.ok(rejectedHtml.includes("Foto cortada"));
+
+    const approvedMandatoryHtml = renderWithNavigation(
+        React.createElement(DocumentForm, {
+            document: {
+                id: 8,
+                userId: 1,
+                type: "RG",
+                fileName: "rg.pdf",
+                filePath: "/rg.pdf",
+                status: "APROVADO",
+            },
+        }),
+        { pathname: "/documents/8/edit", params: { id: "8" } }
+    );
+    assert.match(approvedMandatoryHtml, /role="status"/);
+    assert.ok(approvedMandatoryHtml.includes("Em Análise"));
+
+    const approvedOutrosHtml = renderWithNavigation(
+        React.createElement(DocumentForm, {
+            document: {
+                id: 9,
+                userId: 1,
+                type: "OUTROS",
+                fileName: "outros.pdf",
+                filePath: "/outros.pdf",
+                status: "APROVADO",
+            },
+        }),
+        { pathname: "/documents/9/edit", params: { id: "9" } }
+    );
+    assert.doesNotMatch(approvedOutrosHtml, /role="status"/);
+});
+
+test("components/DocumentForm.tsx satisfies API error, typing, and terminology contracts", () => {
+    const source = fs.readFileSync(
+        path.resolve(process.cwd(), "components/DocumentForm.tsx"),
+        "utf8"
+    );
+
+    assert.ok(source.includes("parseApiError"));
+    assert.ok(source.includes("mapDocumentApiFieldErrors"));
+    assert.ok(source.includes("React.SubmitEvent<HTMLFormElement>"));
+    assert.ok(!source.includes("FormEvent"));
+    assert.doesNotMatch(source, /\bany\b/);
+    assert.doesNotMatch(source, /universit[áa]ri|faculdade/i);
+});
+
+test("stripFormDataContentType deletes Content-Type headers for FormData and preserves them for JSON", () => {
+    const formData = new FormData();
+    formData.append("type", "RG");
+
+    const plainConfig = stripFormDataContentType({
+        data: formData,
+        headers: {
+            "Content-Type": "application/json",
+            "content-type": "application/json",
+            Authorization: "Bearer sample",
+        },
+    });
+    assert.equal(plainConfig.headers["Content-Type"], undefined);
+    assert.equal(plainConfig.headers["content-type"], undefined);
+    assert.equal(plainConfig.headers.Authorization, "Bearer sample");
+
+    const deletedKeys = [];
+    const axiosLikeHeaders = {
+        delete(key) {
+            deletedKeys.push(key);
+        },
+    };
+    stripFormDataContentType({
+        data: formData,
+        headers: axiosLikeHeaders,
+    });
+    assert.deepEqual(deletedKeys, ["Content-Type", "content-type"]);
+
+    const jsonConfig = stripFormDataContentType({
+        data: { type: "RG" },
+        headers: {
+            "Content-Type": "application/json",
+        },
+    });
+    assert.equal(jsonConfig.headers["Content-Type"], "application/json");
+    assert.equal(typeof API_BASE_URL, "string");
+});
+
+test("getPendingDocuments calls GET /documents/pending and returns DocumentResponse[]", async () => {
+    const origGet = api.get;
+    const calls = [];
+    const mockPending = [
+        {
+            id: 5,
+            userId: 2,
+            fileName: "rg.pdf",
+            filePath: "/documents/5/file",
+            status: "PENDENTE",
+            type: "RG",
+        },
+    ];
+    api.get = async (url) => {
+        calls.push(url);
+        return { data: mockPending };
+    };
+
+    try {
+        const result = await getPendingDocuments();
+        assert.deepEqual(calls, ["/documents/pending"]);
+        assert.deepEqual(result, mockPending);
+    } finally {
+        api.get = origGet;
+    }
+});
+
+test("resolveDocumentFileUrl resolves relative paths, preserves http/https, and rejects unsafe schemes", () => {
+    assert.equal(
+        resolveDocumentFileUrl("/documents/7/file", "http://localhost:8080"),
+        "http://localhost:8080/documents/7/file"
+    );
+    assert.equal(
+        resolveDocumentFileUrl("https://drive.google.com/rg"),
+        "https://drive.google.com/rg"
+    );
+    assert.equal(resolveDocumentFileUrl(""), null);
+    assert.equal(resolveDocumentFileUrl("javascript:alert(1)"), null);
+    assert.equal(resolveDocumentFileUrl("//evil.example/x"), null);
+    assert.equal(resolveDocumentFileUrl("data:text/html,<script>alert(1)</script>"), null);
+});
+
+test("DocumentsPageView omits unsafe javascript links and resolves relative file paths", () => {
+    const docs = mergeDocumentsWithGhosts([
+        {
+            id: 1,
+            userId: 1,
+            type: "RG",
+            fileName: "rg.pdf",
+            filePath: "/documents/1/file",
+            status: "APROVADO",
+        },
+        {
+            id: 2,
+            userId: 1,
+            type: "COMPROVANTE_RESIDENCIA",
+            fileName: "residencia.pdf",
+            filePath: "javascript:alert(1)",
+            status: "PENDENTE",
+        },
+    ]);
+
+    const html = renderWithNavigation(
+        React.createElement(DocumentsPageView, {
+            documents: docs,
+            isLoading: false,
+            fetchError: null,
+            onRetry: () => {},
+            onNewDocument: () => {},
+            onAttachDocument: () => {},
+            onResubmitDocument: () => {},
+        }),
+        { pathname: "/documents" }
+    );
+
+    assert.ok(html.includes('href="http://localhost:8080/documents/1/file"'));
+    assert.ok(!html.includes('href="javascript:'));
+    assert.ok(html.includes("residencia.pdf"));
 });

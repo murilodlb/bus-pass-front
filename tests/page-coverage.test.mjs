@@ -20,6 +20,7 @@ const PAGE_TO_TEST_MAP = {
     "app/admin/trips/new/page.tsx": "tests/admin.test.mjs",
     "app/admin/trips/[id]/page.tsx": "tests/admin.test.mjs",
     "app/admin/trips/[id]/edit/page.tsx": "tests/admin.test.mjs",
+    "app/verify/[token]/page.tsx": "tests/credentials.test.mjs",
 };
 
 function collectFiles(dir, predicate, results = []) {

@@ -18,6 +18,7 @@ export interface ProfileFormValues {
     email: string;
     phone: string;
     institution: string;
+    courseName: string;
     shift: string;
     boardingPoint: string;
 }
@@ -27,6 +28,8 @@ export interface UserProfileViewProps {
     formValues: ProfileFormValues;
     isLoading: boolean;
     loadError: string | null;
+    isStudentProfileIncomplete?: boolean;
+    studentProfileError?: string | null;
     errors: FormErrors;
     isSaving: boolean;
     saveSuccess: boolean;
@@ -34,6 +37,7 @@ export interface UserProfileViewProps {
     onFieldChange: (field: keyof ProfileFormValues, value: string) => void;
     onSubmit: (event: React.SubmitEvent<HTMLFormElement>) => void;
     onRetryLoad: () => void;
+    onRetryStudentProfile?: () => void;
     onLogout: () => void;
 }
 
@@ -42,6 +46,8 @@ export function UserProfileView({
     formValues,
     isLoading,
     loadError,
+    isStudentProfileIncomplete = false,
+    studentProfileError = null,
     errors,
     isSaving,
     saveSuccess,
@@ -49,6 +55,7 @@ export function UserProfileView({
     onFieldChange,
     onSubmit,
     onRetryLoad,
+    onRetryStudentProfile,
     onLogout,
 }: UserProfileViewProps): React.JSX.Element {
     const isBusy = isSaving || isLoggingOut;
@@ -108,7 +115,9 @@ export function UserProfileView({
                         <h2 className="truncate text-lg font-bold text-heading">{profile.name}</h2>
                         <p className="truncate text-sm text-body">{profile.email}</p>
                         <p className="mt-0.5 text-sm font-medium text-heading">
-                            {profile.institution} • Turno: {SHIFT_OPTION_LABELS[profile.shift]}
+                            {profile.institution}
+                            {profile.courseName.trim() ? ` • ${profile.courseName.trim()}` : ""} •
+                            Turno: {SHIFT_OPTION_LABELS[profile.shift]}
                         </p>
                     </div>
                 </div>
@@ -125,6 +134,33 @@ export function UserProfileView({
                 <h2 className="mb-4 text-xl font-bold text-heading">Dados Pessoais e Escolares</h2>
 
                 <form onSubmit={onSubmit} noValidate className="space-y-4">
+                    {studentProfileError && (
+                        <div
+                            role="alert"
+                            className="flex flex-col gap-3 rounded-base border border-status-rejected/40 bg-status-rejected/15 p-3.5 text-sm sm:flex-row sm:items-center sm:justify-between"
+                        >
+                            <p className="font-semibold text-red-700 dark:text-red-300">
+                                {studentProfileError}
+                            </p>
+                            <button
+                                type="button"
+                                onClick={onRetryStudentProfile}
+                                className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-base border border-default-medium bg-neutral-primary px-4 py-2 text-sm font-semibold text-heading transition-colors hover:bg-neutral-secondary-medium focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium"
+                            >
+                                Tentar novamente
+                            </button>
+                        </div>
+                    )}
+
+                    {isStudentProfileIncomplete && !studentProfileError && (
+                        <div
+                            role="status"
+                            className="rounded-base border border-status-pending/40 bg-status-pending/15 p-3.5 text-sm font-medium text-heading"
+                        >
+                            Complete seus dados escolares para liberar a emissão da carteirinha digital.
+                        </div>
+                    )}
+
                     {saveSuccess && (
                         <div
                             role="status"
@@ -290,6 +326,39 @@ export function UserProfileView({
 
                         <div>
                             <label
+                                htmlFor="profile-course"
+                                className="mb-1.5 block text-sm font-semibold text-heading"
+                            >
+                                Curso / Série
+                            </label>
+                            <input
+                                id="profile-course"
+                                type="text"
+                                disabled={isBusy}
+                                placeholder="Ex.: Ensino Médio, Técnico em Informática, Engenharia"
+                                value={formValues.courseName}
+                                aria-invalid={Boolean(errors.courseName)}
+                                aria-describedby={
+                                    errors.courseName ? "profile-course-error" : undefined
+                                }
+                                onChange={(event) =>
+                                    onFieldChange("courseName", event.target.value)
+                                }
+                                className={`block min-h-11 w-full rounded-base border bg-neutral-secondary-low px-3 py-2.5 text-sm text-heading shadow-xs placeholder:text-body focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                                    errors.courseName
+                                        ? "border-red-500 focus:border-red-500"
+                                        : "border-default-medium focus:border-brand"
+                                }`}
+                            />
+                            {errors.courseName && (
+                                <p id="profile-course-error" className={ERROR_TEXT_CLASS}>
+                                    {errors.courseName}
+                                </p>
+                            )}
+                        </div>
+
+                        <div>
+                            <label
                                 htmlFor="profile-shift"
                                 className="mb-1.5 block text-sm font-semibold text-heading"
                             >
@@ -322,7 +391,7 @@ export function UserProfileView({
                             )}
                         </div>
 
-                        <div className="md:col-span-2">
+                        <div>
                             <label
                                 htmlFor="profile-boarding-point"
                                 className="mb-1.5 block text-sm font-semibold text-heading"

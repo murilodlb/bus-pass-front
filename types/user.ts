@@ -1,4 +1,22 @@
-export type ShiftOption = "MANHA" | "TARDE" | "NOITE";
+export type StudyShift = "MATUTINO" | "VESPERTINO" | "NOTURNO";
+
+export type CredentialStatus = "ATIVA" | "REVOGADA" | "EXPIRADA";
+
+export interface StudentProfile {
+    id: number;
+    userId: number;
+    instituteName: string;
+    courseName: string;
+    shift: StudyShift;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface UpsertStudentProfilePayload {
+    instituteName: string;
+    courseName: string;
+    shift: StudyShift;
+}
 
 export interface UserProfile {
     id: number;
@@ -7,7 +25,8 @@ export interface UserProfile {
     email: string;
     phone: string;
     institution: string;
-    shift: ShiftOption;
+    courseName: string;
+    shift: StudyShift;
     boardingPoint?: string;
 }
 
@@ -21,7 +40,8 @@ export interface SignUpPayload {
     cpf: string;
     email: string;
     institution: string;
-    shift: ShiftOption;
+    courseName?: string;
+    shift: StudyShift;
     password: string;
 }
 
@@ -30,6 +50,7 @@ export interface UpdateUserProfilePayload {
     email: string;
     phone: string;
     institution: string;
-    shift: ShiftOption;
+    courseName: string;
+    shift: StudyShift;
     boardingPoint?: string;
 }

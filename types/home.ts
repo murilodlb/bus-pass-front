@@ -30,6 +30,7 @@ export interface ShiftFilterOption {
 export interface StudentPassProfile {
     name: string;
     institution: string;
+    courseName?: string;
     shift: string;
     validity: string;
     registrationCode: string;

@@ -10,8 +10,8 @@ export interface AdminDocumentReviewItem {
     id: number;
     studentId: number;
     studentName: string;
-    institution: string;
-    shift: AdminShiftLabel;
+    institution?: string;
+    shift?: AdminShiftLabel;
     documentTypeLabel: string;
     submittedAt: string;
     fileName: string;

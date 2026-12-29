@@ -1,14 +1,24 @@
+import { getHttpErrorStatus } from "@/lib/api-errors";
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import {
     DEFAULT_DEMO_USER_ID,
     USER_ID_STORAGE_KEY,
     clearCurrentUserId,
 } from "@/lib/session";
-import { formatCpf, formatPhone, stripDigits } from "@/lib/user";
+import {
+    formatCpf,
+    formatPhone,
+    normalizeSchoolText,
+    normalizeStudyShift,
+    stripDigits,
+} from "@/lib/user";
+import api from "@/services/api";
 import {
     LoginPayload,
     SignUpPayload,
+    StudentProfile,
     UpdateUserProfilePayload,
+    UpsertStudentProfilePayload,
     UserProfile,
 } from "@/types/user";
 
@@ -35,7 +45,8 @@ const DEFAULT_DEMO_PROFILE: UserProfile = {
     email: "estudante@escola.edu.br",
     phone: "",
     institution: HOME_STUDENT_PROFILE.institution,
-    shift: "NOITE",
+    courseName: "",
+    shift: "NOTURNO",
     boardingPoint: "",
 };
 
@@ -82,6 +93,15 @@ function digestCredential(userId: number, password: string): string {
     return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function normalizeStoredProfile(rawProfile: UserProfile): UserProfile {
+    const legacyRaw = rawProfile as UserProfile & { courseName?: unknown; shift?: unknown };
+    return {
+        ...rawProfile,
+        courseName: typeof legacyRaw.courseName === "string" ? legacyRaw.courseName : "",
+        shift: normalizeStudyShift(legacyRaw.shift) ?? DEFAULT_DEMO_PROFILE.shift,
+    };
+}
+
 function readRecords(storage?: StorageLike | null): StoredUserRecord[] {
     if (fallbackDirty) {
         return cloneRecords(fallbackUserRecords);
@@ -101,7 +121,10 @@ function readRecords(storage?: StorageLike | null): StoredUserRecord[] {
         if (!Array.isArray(parsed)) {
             return [];
         }
-        return parsed as StoredUserRecord[];
+        return (parsed as StoredUserRecord[]).map((record) => ({
+            ...record,
+            profile: normalizeStoredProfile(record.profile),
+        }));
     } catch {
         return cloneRecords(fallbackUserRecords);
     }
@@ -236,7 +259,8 @@ export async function registerUser(
         cpf: formatCpf(cpfDigits),
         email: normalizedEmail,
         phone: "",
-        institution: payload.institution.trim(),
+        institution: normalizeSchoolText(payload.institution),
+        courseName: normalizeSchoolText(payload.courseName ?? ""),
         shift: payload.shift,
         boardingPoint: "",
     };
@@ -305,7 +329,8 @@ export async function updateUserProfile(
         name: payload.name.trim(),
         email: normalizedEmail,
         phone: formatPhone(payload.phone),
-        institution: payload.institution.trim(),
+        institution: normalizeSchoolText(payload.institution),
+        courseName: normalizeSchoolText(payload.courseName),
         shift: payload.shift,
         boardingPoint: (payload.boardingPoint ?? "").trim(),
     };
@@ -327,4 +352,35 @@ export async function logoutUser(storage?: StorageLike | null): Promise<void> {
     // await api.post("/auth/logout");
     fallbackActiveUserId = null;
     clearCurrentUserId(storage);
+}
+
+/**
+ * Fetches the authenticated student's institutional profile, returning null when none exists yet (404).
+ */
+export async function getStudentProfile(userId: number): Promise<StudentProfile | null> {
+    try {
+        const response = await api.get<StudentProfile>(`/students/${userId}/profile`);
+        return response.data;
+    } catch (error: unknown) {
+        if (getHttpErrorStatus(error) === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+/**
+ * Creates or updates the student's institutional profile with normalized text fields.
+ */
+export async function upsertStudentProfile(
+    userId: number,
+    payload: UpsertStudentProfilePayload
+): Promise<StudentProfile> {
+    const normalizedPayload: UpsertStudentProfilePayload = {
+        instituteName: normalizeSchoolText(payload.instituteName),
+        courseName: normalizeSchoolText(payload.courseName),
+        shift: payload.shift,
+    };
+    const response = await api.put<StudentProfile>(`/students/${userId}/profile`, normalizedPayload);
+    return response.data;
 }
