@@ -749,3 +749,35 @@ test("HomeDashboardView renders Carteirinha revogada or Carteirinha expirada qui
     assert.ok(expiredHtml.includes("Carteirinha expirada"));
     assert.ok(!expiredHtml.includes("3/3 aprovados"));
 });
+
+test("HomeDashboardView renders non-blocking 404 user notice linking to /user and app/home/page.tsx uses getUserById", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ userNotFoundId: 1 })
+        )
+    );
+
+    assert.ok(html.includes("Usuário #1 não encontrado"));
+    assert.doesNotMatch(html, /Olá, Estudante/);
+    assert.match(html, /href="\/user"/);
+    assert.ok(html.includes("Ir para Meu Perfil"));
+
+    const errorHtml = renderToStaticMarkup(
+        React.createElement(
+            HomeDashboardView,
+            makeDashboardProps({ userError: "Não foi possível carregar os dados da sua conta." })
+        )
+    );
+    assert.match(
+        errorHtml,
+        /role="alert"[^>]*>[\s\S]*?Não foi possível carregar os dados da sua conta\.[\s\S]*?Tentar novamente/
+    );
+    assert.doesNotMatch(errorHtml, /Olá, Estudante/);
+
+    const homeSource = fs.readFileSync("app/home/page.tsx", "utf8");
+    assert.match(homeSource, /getUserById/);
+    assert.match(homeSource, /mergeUserProfile/);
+    assert.match(homeSource, /userRequestIdRef/);
+    assert.doesNotMatch(homeSource, /\bgetUserProfile\b/);
+});

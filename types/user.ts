@@ -18,6 +18,19 @@ export interface UpsertStudentProfilePayload {
     shift: StudyShift;
 }
 
+export interface User {
+    id: number;
+    name: string;
+    email: string;
+    phone: string;
+}
+
+export interface CreateUserPayload {
+    name: string;
+    email: string;
+    phone: string;
+}
+
 export interface UserProfile {
     id: number;
     name: string;

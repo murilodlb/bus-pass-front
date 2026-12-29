@@ -19,10 +19,13 @@ import {
     StudentProfile,
     UpdateUserProfilePayload,
     UpsertStudentProfilePayload,
+    User,
     UserProfile,
+    CreateUserPayload,
 } from "@/types/user";
 
 export const USER_PROFILES_STORAGE_KEY = "bus-pass-users";
+export const USER_BOARDING_POINTS_STORAGE_KEY = "bus-pass-boarding-points";
 
 export class UserServiceError extends Error {
     constructor(message: string) {
@@ -383,4 +386,88 @@ export async function upsertStudentProfile(
     };
     const response = await api.put<StudentProfile>(`/students/${userId}/profile`, normalizedPayload);
     return response.data;
+}
+
+export async function listUsers(): Promise<User[]> {
+    const response = await api.get<User[]>("/users");
+    return Array.isArray(response.data) ? response.data : [];
+}
+
+export async function getUserById(userId: number): Promise<User | null> {
+    try {
+        const response = await api.get<User>(`/users/${userId}`);
+        return response.data;
+    } catch (error: unknown) {
+        if (getHttpErrorStatus(error) === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+export async function createUser(payload: CreateUserPayload): Promise<User> {
+    const normalizedPayload: CreateUserPayload = {
+        name: normalizeSchoolText(payload.name),
+        email: payload.email.trim().toLowerCase(),
+        phone: stripDigits(payload.phone),
+    };
+    const response = await api.post<User>("/users", normalizedPayload);
+    return response.data;
+}
+
+export function getLocalBoardingPoint(
+    userId: number,
+    storage?: Pick<Storage, "getItem"> | null
+): string {
+    const resolvedStorage =
+        storage === undefined
+            ? typeof window !== "undefined"
+                ? window.localStorage
+                : null
+            : storage;
+    if (!resolvedStorage) {
+        return "";
+    }
+    try {
+        const raw = resolvedStorage.getItem(USER_BOARDING_POINTS_STORAGE_KEY);
+        if (!raw) {
+            return "";
+        }
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return "";
+        }
+        const value = (parsed as Record<string, unknown>)[String(userId)];
+        return typeof value === "string" ? value : "";
+    } catch {
+        return "";
+    }
+}
+
+export function saveLocalBoardingPoint(
+    userId: number,
+    boardingPoint: string,
+    storage?: Pick<Storage, "getItem" | "setItem"> | null
+): void {
+    const resolvedStorage =
+        storage === undefined
+            ? typeof window !== "undefined"
+                ? window.localStorage
+                : null
+            : storage;
+    if (!resolvedStorage) {
+        return;
+    }
+    try {
+        const raw = resolvedStorage.getItem(USER_BOARDING_POINTS_STORAGE_KEY);
+        const parsed = raw ? (JSON.parse(raw) as unknown) : {};
+        const map =
+            parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? { ...(parsed as Record<string, string>) }
+                : {};
+        map[String(userId)] = boardingPoint.trim();
+        resolvedStorage.setItem(USER_BOARDING_POINTS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore storage write failures (e.g. private browsing quota errors).
+    }
 }

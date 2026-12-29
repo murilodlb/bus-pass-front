@@ -1,7 +1,7 @@
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import { FormErrors } from "@/types/form";
 import { StudentPassProfile } from "@/types/home";
-import { StudentProfile, StudyShift, UserProfile } from "@/types/user";
+import { StudentProfile, StudyShift, User, UserProfile } from "@/types/user";
 
 export const STUDENT_PROFILE_TEXT_MAX_LENGTH = 160;
 
@@ -31,6 +31,12 @@ const STUDENT_PROFILE_FIELD_MAP: Record<string, string> = {
     instituteName: "institution",
     courseName: "courseName",
     shift: "shift",
+};
+
+const USER_FIELD_MAP: Record<string, string> = {
+    name: "name",
+    email: "email",
+    phone: "phone",
 };
 
 const PORTUGUESE_PREPOSITIONS = new Set(["de", "da", "do", "das", "dos", "e"]);
@@ -168,6 +174,38 @@ export function mapStudentProfileFieldErrors(fields: Record<string, string>): Fo
     return mapped;
 }
 
+export function mapUserFieldErrors(fields: Record<string, string>): FormErrors {
+    const mapped: FormErrors = {};
+    for (const [key, message] of Object.entries(fields)) {
+        const targetKey = USER_FIELD_MAP[key];
+        if (targetKey && message) {
+            mapped[targetKey] = message;
+        }
+    }
+    return mapped;
+}
+
+export function validateCreateUserInput(input: {
+    name: string;
+    email: string;
+    phone: string;
+}): FormErrors {
+    const errors: FormErrors = {};
+
+    if (normalizeSchoolText(input.name).length < 2) {
+        errors.name = "Informe seu nome completo.";
+    }
+    if (!isValidEmail(input.email)) {
+        errors.email = "Informe um e-mail válido.";
+    }
+    const phoneDigits = stripDigits(input.phone);
+    if (phoneDigits.length < 10 || phoneDigits.length > 11) {
+        errors.phone = "Informe um telefone válido com DDD.";
+    }
+
+    return errors;
+}
+
 export function validateLoginInput(input: { email: string; password: string }): FormErrors {
     const errors: FormErrors = {};
 
@@ -185,6 +223,7 @@ export function validateSignUpInput(input: {
     name: string;
     cpf: string;
     email: string;
+    phone?: string;
     institution: string;
     courseName?: string;
     shift: string;
@@ -210,6 +249,12 @@ export function validateSignUpInput(input: {
     }
     if (!isValidEmail(input.email)) {
         errors.email = "Informe um e-mail válido.";
+    }
+    if (input.phone !== undefined) {
+        const phoneDigits = stripDigits(input.phone);
+        if (phoneDigits.length < 10 || phoneDigits.length > 11) {
+            errors.phone = "Informe um telefone válido com DDD.";
+        }
     }
     if (input.password.length < 6) {
         errors.password = "A senha deve ter pelo menos 6 caracteres.";
@@ -256,6 +301,24 @@ export function validateProfileUpdateInput(input: {
     return errors;
 }
 
+export function mergeUserProfile(
+    user: User,
+    studentProfile?: StudentProfile | null,
+    options?: { boardingPoint?: string }
+): UserProfile {
+    return {
+        id: user.id,
+        name: user.name.trim(),
+        cpf: "",
+        email: user.email.trim(),
+        phone: formatPhone(user.phone),
+        institution: studentProfile ? studentProfile.instituteName : "",
+        courseName: studentProfile ? studentProfile.courseName : "",
+        shift: studentProfile ? studentProfile.shift : "NOTURNO",
+        boardingPoint: (options?.boardingPoint ?? "").trim(),
+    };
+}
+
 export function applyPersistedStudentProfile(
     user: UserProfile,
     student: StudentProfile
@@ -268,16 +331,21 @@ export function applyPersistedStudentProfile(
     };
 }
 
-export function toStudentPassProfile(user: UserProfile): StudentPassProfile {
+export function toStudentPassProfile(
+    user: UserProfile,
+    options?: { hasStudentProfile?: boolean }
+): StudentPassProfile {
     const paddedId = String(user.id).padStart(4, "0");
     const year = HOME_STUDENT_PROFILE.validity.split(".")[0] || "2026";
     const registrationCode = `BP-${year}-${paddedId}`;
+    const hasSchoolData =
+        options?.hasStudentProfile ?? user.institution.trim().length > 0;
 
     return {
         name: user.name.trim() || HOME_STUDENT_PROFILE.name,
-        institution: user.institution.trim() || HOME_STUDENT_PROFILE.institution,
-        courseName: user.courseName?.trim() || undefined,
-        shift: SHIFT_OPTION_LABELS[user.shift],
+        institution: hasSchoolData ? user.institution.trim() : "",
+        courseName: hasSchoolData ? user.courseName?.trim() || undefined : undefined,
+        shift: hasSchoolData ? SHIFT_OPTION_LABELS[user.shift] : "Não informado",
         validity: HOME_STUDENT_PROFILE.validity,
         registrationCode,
         verificationCode: `${registrationCode}-OK`,

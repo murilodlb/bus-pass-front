@@ -19,11 +19,11 @@ import {
     selectMunicipalTrips,
 } from "@/lib/home";
 import { getCurrentUserId } from "@/lib/session";
-import { toStudentPassProfile } from "@/lib/user";
+import { mergeUserProfile, toStudentPassProfile } from "@/lib/user";
 import { getStudentCredentialStatus } from "@/services/credentials";
 import { readDocuments } from "@/services/documents";
 import { readTrips } from "@/services/trips";
-import { getStudentProfile, getUserProfile } from "@/services/users";
+import { getStudentProfile, getUserById } from "@/services/users";
 import {
     CredentialDocumentRequirement,
     StudentCredentialStatusResponse,
@@ -133,6 +133,8 @@ function computeChecklistQuickBadge(
 
 export interface HomeDashboardViewProps {
     profile?: StudentPassProfile;
+    userNotFoundId?: number | null;
+    userError?: string | null;
     documents: DocumentType[];
     isDocsLoading: boolean;
     docsError: string | null;
@@ -147,6 +149,7 @@ export interface HomeDashboardViewProps {
     onSelectShift: (shift: ShiftFilter) => void;
     onOpenPassModal: () => void;
     onClosePassModal: () => void;
+    onRetryUser?: () => void;
     onRetryDocuments: () => void;
     onRetryCredential?: () => void;
     onRetryTrips: () => void;
@@ -154,6 +157,8 @@ export interface HomeDashboardViewProps {
 
 export function HomeDashboardView({
     profile = HOME_STUDENT_PROFILE,
+    userNotFoundId = null,
+    userError = null,
     documents,
     isDocsLoading,
     docsError,
@@ -168,6 +173,7 @@ export function HomeDashboardView({
     onSelectShift,
     onOpenPassModal,
     onClosePassModal,
+    onRetryUser,
     onRetryDocuments,
     onRetryCredential,
     onRetryTrips,
@@ -449,12 +455,46 @@ export function HomeDashboardView({
         <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
             <header className="space-y-2">
                 <h1 className="text-3xl font-bold tracking-tight text-heading">
-                    Olá, {profile.name}
+                    {userError || userNotFoundId !== null ? "Olá" : `Olá, ${profile.name}`}
                 </h1>
                 <p className="text-base text-body">
                     Acompanhe seu passe escolar e os horários das viagens de hoje.
                 </p>
             </header>
+
+            {userError && (
+                <div
+                    role="alert"
+                    className="flex flex-col gap-3 rounded-base border border-status-rejected/40 bg-status-rejected/15 p-4 text-sm text-heading sm:flex-row sm:items-center sm:justify-between"
+                >
+                    <p>{userError}</p>
+                    <button
+                        type="button"
+                        onClick={onRetryUser}
+                        className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-base border border-default-medium bg-neutral-primary px-4 py-2 text-sm font-semibold text-heading transition-colors hover:bg-neutral-secondary-medium focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium"
+                    >
+                        Tentar novamente
+                    </button>
+                </div>
+            )}
+
+            {userNotFoundId !== null && !userError && (
+                <div
+                    role="status"
+                    className="flex flex-col gap-3 rounded-base border border-status-pending/40 bg-status-pending/15 p-4 text-sm text-heading sm:flex-row sm:items-center sm:justify-between"
+                >
+                    <p>
+                        Usuário #{userNotFoundId} não encontrado no servidor. Cadastre ou selecione
+                        um usuário para liberar seu passe escolar.
+                    </p>
+                    <Link
+                        href="/user"
+                        className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-base border border-default-medium bg-neutral-primary px-4 py-2 text-sm font-semibold text-heading transition-colors hover:bg-neutral-secondary-medium focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium"
+                    >
+                        Ir para Meu Perfil
+                    </Link>
+                </div>
+            )}
 
             <section
                 aria-label="Status do passe escolar"
@@ -816,6 +856,8 @@ export function HomeDashboardView({
 
 export default function HomePage(): React.JSX.Element {
     const [profile, setProfile] = useState<StudentPassProfile>(HOME_STUDENT_PROFILE);
+    const [userNotFoundId, setUserNotFoundId] = useState<number | null>(null);
+    const [userError, setUserError] = useState<string | null>(null);
     const [documents, setDocuments] = useState<DocumentType[]>([]);
     const [isDocsLoading, setIsDocsLoading] = useState<boolean>(true);
     const [docsError, setDocsError] = useState<string | null>(null);
@@ -833,6 +875,7 @@ export default function HomePage(): React.JSX.Element {
     const [isPassModalOpen, setIsPassModalOpen] = useState<boolean>(false);
 
     const mountedRef = useRef<boolean>(true);
+    const userRequestIdRef = useRef<number>(0);
     const docsRequestIdRef = useRef<number>(0);
     const credentialRequestIdRef = useRef<number>(0);
     const tripsRequestIdRef = useRef<number>(0);
@@ -844,18 +887,52 @@ export default function HomePage(): React.JSX.Element {
         }
 
         isRefreshingCredentialRef.current = true;
+        const userRequestId = ++userRequestIdRef.current;
         const docsRequestId = ++docsRequestIdRef.current;
         const credentialRequestId = ++credentialRequestIdRef.current;
         const userId = getCurrentUserId();
 
         try {
-            const [credentialResult, docsResult] = await Promise.allSettled([
-                getStudentCredentialStatus(userId),
-                readDocuments(userId),
-            ]);
+            const [credentialResult, docsResult, userResult, studentProfileResult] =
+                await Promise.allSettled([
+                    getStudentCredentialStatus(userId),
+                    readDocuments(userId),
+                    getUserById(userId),
+                    getStudentProfile(userId),
+                ]);
 
             if (!mountedRef.current) {
                 return;
+            }
+
+            if (userRequestId === userRequestIdRef.current) {
+                if (userResult.status === "fulfilled") {
+                    setUserError(null);
+                    if (userResult.value !== null) {
+                        const studentValue =
+                            studentProfileResult.status === "fulfilled"
+                                ? studentProfileResult.value
+                                : null;
+                        setUserNotFoundId(null);
+                        setProfile(
+                            toStudentPassProfile(
+                                mergeUserProfile(userResult.value, studentValue),
+                                { hasStudentProfile: studentValue !== null }
+                            )
+                        );
+                    } else {
+                        setUserNotFoundId(userId);
+                        setProfile(HOME_STUDENT_PROFILE);
+                    }
+                } else {
+                    setUserNotFoundId(null);
+                    setUserError(
+                        parseApiError(
+                            userResult.reason,
+                            "Não foi possível carregar os dados da sua conta."
+                        ).message
+                    );
+                }
             }
 
             if (credentialRequestId === credentialRequestIdRef.current) {
@@ -889,6 +966,7 @@ export default function HomePage(): React.JSX.Element {
 
     useEffect(() => {
         mountedRef.current = true;
+        const userRequestId = ++userRequestIdRef.current;
         const docsRequestId = ++docsRequestIdRef.current;
         const credentialRequestId = ++credentialRequestIdRef.current;
         const tripsRequestId = ++tripsRequestIdRef.current;
@@ -899,13 +977,13 @@ export default function HomePage(): React.JSX.Element {
                 credentialResult,
                 docsResult,
                 tripsResult,
-                profileResult,
+                userResult,
                 studentProfileResult,
             ] = await Promise.allSettled([
                 getStudentCredentialStatus(userId),
                 readDocuments(userId),
                 readTrips(),
-                getUserProfile(userId),
+                getUserById(userId),
                 getStudentProfile(userId),
             ]);
 
@@ -913,18 +991,34 @@ export default function HomePage(): React.JSX.Element {
                 return;
             }
 
-            if (profileResult.status === "fulfilled") {
-                const mergedProfile =
-                    studentProfileResult.status === "fulfilled" &&
-                    studentProfileResult.value !== null
-                        ? {
-                              ...profileResult.value,
-                              institution: studentProfileResult.value.instituteName,
-                              courseName: studentProfileResult.value.courseName,
-                              shift: studentProfileResult.value.shift,
-                          }
-                        : profileResult.value;
-                setProfile(toStudentPassProfile(mergedProfile));
+            if (userRequestId === userRequestIdRef.current) {
+                if (userResult.status === "fulfilled") {
+                    setUserError(null);
+                    if (userResult.value !== null) {
+                        const studentValue =
+                            studentProfileResult.status === "fulfilled"
+                                ? studentProfileResult.value
+                                : null;
+                        setUserNotFoundId(null);
+                        setProfile(
+                            toStudentPassProfile(
+                                mergeUserProfile(userResult.value, studentValue),
+                                { hasStudentProfile: studentValue !== null }
+                            )
+                        );
+                    } else {
+                        setUserNotFoundId(userId);
+                        setProfile(HOME_STUDENT_PROFILE);
+                    }
+                } else {
+                    setUserNotFoundId(null);
+                    setUserError(
+                        parseApiError(
+                            userResult.reason,
+                            "Não foi possível carregar os dados da sua conta."
+                        ).message
+                    );
+                }
             }
 
             if (credentialRequestId === credentialRequestIdRef.current) {
@@ -1054,9 +1148,52 @@ export default function HomePage(): React.JSX.Element {
         }
     }, []);
 
+    const handleRetryUser = useCallback(async (): Promise<void> => {
+        const requestId = ++userRequestIdRef.current;
+        const userId = getCurrentUserId();
+        setUserError(null);
+
+        const [userResult, studentProfileResult] = await Promise.allSettled([
+            getUserById(userId),
+            getStudentProfile(userId),
+        ]);
+
+        if (!mountedRef.current || requestId !== userRequestIdRef.current) {
+            return;
+        }
+
+        if (userResult.status === "fulfilled") {
+            if (userResult.value !== null) {
+                const studentValue =
+                    studentProfileResult.status === "fulfilled"
+                        ? studentProfileResult.value
+                        : null;
+                setUserNotFoundId(null);
+                setProfile(
+                    toStudentPassProfile(mergeUserProfile(userResult.value, studentValue), {
+                        hasStudentProfile: studentValue !== null,
+                    })
+                );
+            } else {
+                setUserNotFoundId(userId);
+                setProfile(HOME_STUDENT_PROFILE);
+            }
+        } else {
+            setUserNotFoundId(null);
+            setUserError(
+                parseApiError(
+                    userResult.reason,
+                    "Não foi possível carregar os dados da sua conta."
+                ).message
+            );
+        }
+    }, []);
+
     return (
         <HomeDashboardView
             profile={profile}
+            userNotFoundId={userNotFoundId}
+            userError={userError}
             documents={documents}
             isDocsLoading={isDocsLoading}
             docsError={docsError}
@@ -1071,6 +1208,9 @@ export default function HomePage(): React.JSX.Element {
             onSelectShift={setSelectedShift}
             onOpenPassModal={() => setIsPassModalOpen(true)}
             onClosePassModal={() => setIsPassModalOpen(false)}
+            onRetryUser={() => {
+                void handleRetryUser();
+            }}
             onRetryDocuments={() => {
                 void handleRetryDocuments();
             }}

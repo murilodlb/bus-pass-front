@@ -28,6 +28,9 @@ const {
     validateStudentProfileInput,
     validateProfileUpdateInput,
     mapStudentProfileFieldErrors,
+    mergeUserProfile,
+    validateCreateUserInput,
+    mapUserFieldErrors,
     toStudentPassProfile,
     applyPersistedStudentProfile,
 } = await jiti.import("../lib/user.ts");
@@ -41,6 +44,7 @@ const {
 } = await jiti.import("../lib/session.ts");
 const {
     USER_PROFILES_STORAGE_KEY,
+    USER_BOARDING_POINTS_STORAGE_KEY,
     UserServiceError,
     resetFallbackUserStore,
     loginUser,
@@ -50,6 +54,11 @@ const {
     logoutUser,
     getStudentProfile,
     upsertStudentProfile,
+    listUsers,
+    getUserById,
+    createUser,
+    getLocalBoardingPoint,
+    saveLocalBoardingPoint,
 } = await jiti.import("../services/users.ts");
 const apiModule = await jiti.import("../services/api.ts");
 const api = apiModule.default ?? apiModule;
@@ -404,6 +413,8 @@ test("SignUpPage renders Criar conta wide card with all 7 fields, shift options,
     assert.ok(html.includes("Nome completo"));
     assert.ok(html.includes("CPF"));
     assert.ok(html.includes("E-mail"));
+    assert.ok(html.includes("Telefone / WhatsApp"));
+    assert.match(html, /id="signup-phone"/);
     assert.ok(html.includes("Instituição de ensino"));
     assert.ok(html.includes("Ex.: Escola Estadual, IFRN, UFRN"));
     assert.ok(html.includes("Turno"));
@@ -563,12 +574,21 @@ test("user profile and home sync satisfy event typing, session, and terminology 
 
     assert.match(userViewSource, /React\.SubmitEvent<HTMLFormElement>/);
     assert.match(userPageSource, /React\.SubmitEvent<HTMLFormElement>/);
-    assert.match(userPageSource, /getUserProfile/);
-    assert.match(userPageSource, /updateUserProfile/);
+    assert.match(userPageSource, /getUserById/);
+    assert.match(userPageSource, /listUsers/);
+    assert.match(userPageSource, /createUser/);
+    assert.match(userPageSource, /setCurrentUserId/);
+    assert.match(userPageSource, /validateStudentProfileInput/);
+    assert.match(userPageSource, /saveLocalBoardingPoint/);
+    assert.match(userPageSource, /mergeUserProfile/);
     assert.match(userPageSource, /logoutUser/);
     assert.match(userPageSource, /router\.push\("\/login"\)/);
-    assert.match(homeSource, /getUserProfile/);
+    assert.doesNotMatch(userPageSource, /\bgetUserProfile\b/);
+    assert.doesNotMatch(userPageSource, /\bupdateUserProfile\b/);
+    assert.match(homeSource, /getUserById/);
+    assert.match(homeSource, /mergeUserProfile/);
     assert.match(homeSource, /toStudentPassProfile/);
+    assert.doesNotMatch(homeSource, /\bgetUserProfile\b/);
 
     for (const [name, source] of [
         ["components/UserProfileView.tsx", userViewSource],
@@ -1032,7 +1052,7 @@ test("app/user/page.tsx and app/home/page.tsx satisfy Student Profile API integr
     assert.match(homePageSource, /Promise\.allSettled\([\s\S]*?getStudentProfile/);
 });
 
-test("applyPersistedStudentProfile reconciles school fields while preserving account fields, and app/user/page.tsx reconciles before updateUserProfile", () => {
+test("applyPersistedStudentProfile reconciles school fields while preserving account fields, and app/user/page.tsx saves school profile via upsertStudentProfile", () => {
     const baseProfile = {
         id: 7,
         name: "Ana Beatriz",
@@ -1070,16 +1090,361 @@ test("applyPersistedStudentProfile reconciles school fields while preserving acc
     assert.ok(submitStart !== -1 && submitEnd !== -1);
     const submitBlock = userPageSource.slice(submitStart, submitEnd);
 
-    const upsertIdx = submitBlock.indexOf("await upsertStudentProfile");
-    const updateIdx = submitBlock.indexOf("await updateUserProfile");
-    assert.ok(upsertIdx !== -1 && updateIdx !== -1 && upsertIdx < updateIdx);
+    assert.match(submitBlock, /await upsertStudentProfile/);
+    assert.match(submitBlock, /if\s*\(\s*!mountedRef\.current\s*\)/);
+    assert.match(submitBlock, /setIsStudentProfileIncomplete\(false\)/);
+    assert.match(submitBlock, /setStudentProfileError\(null\)/);
+    assert.match(submitBlock, /applyPersistedStudentProfile\(/);
+    assert.match(submitBlock, /saveLocalBoardingPoint\(/);
+    assert.doesNotMatch(submitBlock, /updateUserProfile/);
+});
 
-    const betweenUpsertAndUpdate = submitBlock.slice(upsertIdx, updateIdx);
-    assert.match(betweenUpsertAndUpdate, /if\s*\(\s*!mountedRef\.current\s*\)/);
-    assert.match(betweenUpsertAndUpdate, /setIsStudentProfileIncomplete\(false\)/);
-    assert.match(betweenUpsertAndUpdate, /setStudentProfileError\(null\)/);
-    assert.match(betweenUpsertAndUpdate, /applyPersistedStudentProfile\(/);
-    assert.match(betweenUpsertAndUpdate, /savedStudent\.instituteName/);
-    assert.match(betweenUpsertAndUpdate, /savedStudent\.courseName/);
-    assert.match(betweenUpsertAndUpdate, /savedStudent\.shift/);
+test("mergeUserProfile maps real user data without demo fallbacks and formats phone", () => {
+    const base = mergeUserProfile(
+        {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        },
+        null
+    );
+    assert.deepEqual(base, {
+        id: 1,
+        name: "João Silva",
+        cpf: "",
+        email: "joao@email.com",
+        phone: "(84) 91111-1111",
+        institution: "",
+        courseName: "",
+        shift: "NOTURNO",
+        boardingPoint: "",
+    });
+
+    const withSchool = mergeUserProfile(
+        {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        },
+        {
+            id: 10,
+            userId: 1,
+            instituteName: "IFRN Campus Central",
+            courseName: "Técnico em Informática",
+            shift: "MATUTINO",
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+        },
+        { boardingPoint: "Centro" }
+    );
+    assert.equal(withSchool.institution, "IFRN Campus Central");
+    assert.equal(withSchool.courseName, "Técnico em Informática");
+    assert.equal(withSchool.shift, "MATUTINO");
+    assert.equal(withSchool.boardingPoint, "Centro");
+});
+
+test("validateCreateUserInput, mapUserFieldErrors, and validateSignUpInput optional phone work cleanly", () => {
+    const invalid = validateCreateUserInput({
+        name: " ",
+        email: "invalido",
+        phone: "8499",
+    });
+    assert.ok(invalid.name);
+    assert.ok(invalid.email);
+    assert.ok(invalid.phone);
+
+    assert.deepEqual(
+        validateCreateUserInput({
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "(84) 91111-1111",
+        }),
+        {}
+    );
+    assert.deepEqual(
+        validateCreateUserInput({
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        }),
+        {}
+    );
+
+    assert.deepEqual(
+        mapUserFieldErrors({
+            name: "Nome inválido",
+            email: "E-mail já cadastrado",
+            phone: "Telefone inválido",
+            other: "Ignorado",
+        }),
+        {
+            name: "Nome inválido",
+            email: "E-mail já cadastrado",
+            phone: "Telefone inválido",
+        }
+    );
+
+    const signUpBadPhone = validateSignUpInput({
+        name: "João Silva",
+        cpf: "123.456.789-01",
+        email: "joao@email.com",
+        phone: "8499",
+        institution: "IFRN",
+        shift: "MATUTINO",
+        password: "password123",
+        confirmPassword: "password123",
+    });
+    assert.ok(signUpBadPhone.phone);
+
+    const signUpValidPhone = validateSignUpInput({
+        name: "João Silva",
+        cpf: "123.456.789-01",
+        email: "joao@email.com",
+        phone: "(84) 91111-1111",
+        institution: "IFRN",
+        shift: "MATUTINO",
+        password: "password123",
+        confirmPassword: "password123",
+    });
+    assert.deepEqual(signUpValidPhone, {});
+});
+
+test("listUsers, getUserById, and createUser call /users endpoints and handle 404/errors safely", async () => {
+    const originalGet = api.get;
+    const originalPost = api.post;
+    const originalConsoleError = console.error;
+    const consoleErrors = [];
+    console.error = (...args) => consoleErrors.push(args);
+
+    try {
+        const joao = {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        };
+        let requestedUrl = "";
+        api.get = async (url) => {
+            requestedUrl = url;
+            if (url === "/users") {
+                return { data: [joao] };
+            }
+            return { data: joao };
+        };
+
+        const users = await listUsers();
+        assert.equal(requestedUrl, "/users");
+        assert.deepEqual(users, [joao]);
+
+        const fetched = await getUserById(1);
+        assert.equal(requestedUrl, "/users/1");
+        assert.deepEqual(fetched, joao);
+
+        api.get = async () => {
+            throw { isAxiosError: true, response: { status: 404, data: { error: "Usuário não encontrado" } } };
+        };
+        const notFound = await getUserById(1);
+        assert.equal(notFound, null);
+        assert.equal(consoleErrors.length, 0);
+
+        api.get = async () => {
+            throw { isAxiosError: true, response: { status: 500, data: { error: "Erro interno" } } };
+        };
+        await assert.rejects(() => getUserById(1));
+
+        api.get = async () => {
+            throw { isAxiosError: true, message: "Network Error" };
+        };
+        await assert.rejects(() => getUserById(1));
+
+        let postUrl = "";
+        let postPayload = null;
+        api.post = async (url, payload) => {
+            postUrl = url;
+            postPayload = payload;
+            return { data: joao };
+        };
+        const created = await createUser({
+            name: "  João   Silva ",
+            email: " JOAO@Email.com ",
+            phone: "(84) 91111-1111",
+        });
+        assert.equal(postUrl, "/users");
+        assert.deepEqual(postPayload, {
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        });
+        assert.deepEqual(created, joao);
+    } finally {
+        api.get = originalGet;
+        api.post = originalPost;
+        console.error = originalConsoleError;
+    }
+});
+
+test("saveLocalBoardingPoint and getLocalBoardingPoint persist per userId and tolerate storage errors", () => {
+    const storage = createMemoryStorage();
+    assert.equal(getLocalBoardingPoint(1, storage), "");
+    saveLocalBoardingPoint(1, "  Praça Central  ", storage);
+    saveLocalBoardingPoint(2, "Rodoviária", storage);
+    assert.ok(storage.getItem(USER_BOARDING_POINTS_STORAGE_KEY));
+    assert.equal(getLocalBoardingPoint(1, storage), "Praça Central");
+    assert.equal(getLocalBoardingPoint(2, storage), "Rodoviária");
+
+    const broken = createThrowingStorage();
+    assert.doesNotThrow(() => saveLocalBoardingPoint(1, "Centro", broken));
+    assert.equal(getLocalBoardingPoint(1, broken), "");
+});
+
+test("toStudentPassProfile never leaks UFRN or Noite when school profile is absent", () => {
+    const mergedWithoutSchool = mergeUserProfile(
+        {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        },
+        null
+    );
+    const pass = toStudentPassProfile(mergedWithoutSchool, { hasStudentProfile: false });
+    assert.equal(pass.name, "João Silva");
+    assert.notEqual(pass.institution, "UFRN");
+    assert.equal(pass.institution, "");
+    assert.equal(pass.shift, "Não informado");
+});
+
+test("session helpers fall back to in-memory userId when browser storage throws", () => {
+    const originalWindow = globalThis.window;
+    const throwingStorage = createThrowingStorage();
+    globalThis.window = { localStorage: throwingStorage };
+
+    try {
+        clearCurrentUserId();
+        assert.equal(getCurrentUserId(), DEFAULT_DEMO_USER_ID);
+        setCurrentUserId(77);
+        assert.equal(getCurrentUserId(), 77);
+        clearCurrentUserId();
+        assert.equal(getCurrentUserId(), DEFAULT_DEMO_USER_ID);
+    } finally {
+        if (originalWindow === undefined) {
+            delete globalThis.window;
+        } else {
+            globalThis.window = originalWindow;
+        }
+    }
+});
+
+test("UserProfileView renders listUsersError alert in 404 recovery view when listing fails", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                profile: null,
+                loadError: null,
+                userNotFoundId: 999,
+                availableUsers: [],
+                listUsersError: "Não foi possível listar os cadastros existentes.",
+            })
+        )
+    );
+    assert.ok(html.includes("Usuário #999 não encontrado"));
+    assert.match(html, /role="alert"[^>]*>[\s\S]*?Não foi possível listar os cadastros existentes\./);
+    assert.ok(html.includes("Tentar novamente"));
+});
+
+test("UserProfileView renders read-only backend user fields, omits empty CPF, and shows school incomplete summary", () => {
+    const backendMerged = mergeUserProfile(
+        {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84911111111",
+        },
+        null
+    );
+
+    const html = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                profile: backendMerged,
+                formValues: {
+                    name: backendMerged.name,
+                    email: backendMerged.email,
+                    phone: backendMerged.phone,
+                    institution: backendMerged.institution,
+                    courseName: backendMerged.courseName,
+                    shift: "",
+                    boardingPoint: "",
+                },
+                isStudentProfileIncomplete: true,
+            })
+        )
+    );
+
+    assert.ok(html.includes(">JS<"));
+    assert.ok(html.includes("João Silva"));
+    assert.ok(html.includes("joao@email.com"));
+    assert.ok(html.includes("(84) 91111-1111"));
+    assert.ok(html.includes("Dados escolares ainda não cadastrados"));
+    assert.match(html, /<input[^>]*id="profile-name"[^>]*disabled=""[^>]*readonly=""/i);
+    assert.match(html, /<input[^>]*id="profile-email"[^>]*disabled=""[^>]*readonly=""/i);
+    assert.match(html, /<input[^>]*id="profile-phone"[^>]*disabled=""[^>]*readonly=""/i);
+    assert.ok(
+        html.includes(
+            "Nome, e-mail e telefone vêm do cadastro da secretaria e ainda não podem ser editados por esta tela."
+        )
+    );
+    assert.doesNotMatch(html, /id="profile-cpf"/);
+});
+
+test("app/user/sign-up/page.tsx wires createUser (POST /users), session sync, and optional upsertStudentProfile", () => {
+    const signUpSource = fs.readFileSync("app/user/sign-up/page.tsx", "utf8");
+    assert.match(signUpSource, /createUser/);
+    assert.match(signUpSource, /setCurrentUserId/);
+    assert.match(signUpSource, /parseApiError/);
+    assert.match(signUpSource, /mapUserFieldErrors/);
+    assert.match(signUpSource, /upsertStudentProfile/);
+    assert.match(signUpSource, /formatPhone/);
+});
+
+test("UserProfileView renders 404 recovery UI with existing users picker and inline create user form", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                profile: null,
+                loadError: null,
+                userNotFoundId: 999,
+                availableUsers: [
+                    {
+                        id: 1,
+                        name: "João Silva",
+                        email: "joao@email.com",
+                        phone: "84911111111",
+                    },
+                ],
+                createUserValues: {
+                    name: "",
+                    email: "",
+                    phone: "",
+                },
+                createUserErrors: {},
+            })
+        )
+    );
+
+    assert.ok(html.includes("Usuário #999 não encontrado"));
+    assert.ok(html.includes("João Silva"));
+    assert.ok(html.includes("(84) 91111-1111"));
+    assert.ok(html.includes("Selecionar"));
+    assert.ok(html.includes("Criar cadastro no servidor"));
+    assert.match(html, /id="create-user-name"/);
+    assert.match(html, /id="create-user-email"/);
+    assert.match(html, /id="create-user-phone"/);
+    assert.match(html, /href="\/user\/sign-up"/);
+    assert.doesNotMatch(html, /\brequired=""/);
 });

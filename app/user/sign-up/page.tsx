@@ -4,13 +4,17 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AuthCardShell from "@/components/AuthCardShell";
 import PasswordInput from "@/components/PasswordInput";
+import { parseApiError } from "@/lib/api-errors";
+import { setCurrentUserId } from "@/lib/session";
 import {
     SHIFT_SELECT_OPTIONS,
     formatCpf,
+    formatPhone,
     isStudyShift,
+    mapUserFieldErrors,
     validateSignUpInput,
 } from "@/lib/user";
-import { UserServiceError, registerUser } from "@/services/users";
+import { createUser, upsertStudentProfile } from "@/services/users";
 import { FormErrors } from "@/types/form";
 
 const ERROR_TEXT_CLASS = "mt-1 text-sm font-medium text-status-rejected dark:text-red-300";
@@ -20,6 +24,7 @@ export default function SignUpPage(): React.JSX.Element {
     const [name, setName] = useState<string>("");
     const [cpf, setCpf] = useState<string>("");
     const [email, setEmail] = useState<string>("");
+    const [phone, setPhone] = useState<string>("");
     const [institution, setInstitution] = useState<string>("");
     const [courseName, setCourseName] = useState<string>("");
     const [shift, setShift] = useState<string>("");
@@ -43,6 +48,7 @@ export default function SignUpPage(): React.JSX.Element {
             name,
             cpf,
             email,
+            phone,
             institution,
             courseName,
             shift,
@@ -63,23 +69,38 @@ export default function SignUpPage(): React.JSX.Element {
         setErrors({});
 
         try {
-            await registerUser({
+            const created = await createUser({
                 name,
-                cpf,
                 email,
-                institution,
-                courseName,
-                shift,
-                password,
+                phone,
             });
-            router.push("/home");
+            setCurrentUserId(created.id);
+
+            let studentSaved = false;
+            if (courseName.trim()) {
+                try {
+                    await upsertStudentProfile(created.id, {
+                        instituteName: institution,
+                        courseName,
+                        shift,
+                    });
+                    studentSaved = true;
+                } catch {
+                    studentSaved = false;
+                }
+            }
+
+            router.push(studentSaved ? "/home" : "/user");
             router.refresh();
         } catch (error) {
-            const message =
-                error instanceof UserServiceError
-                    ? error.message
-                    : "Não foi possível concluir seu cadastro. Tente novamente.";
-            setErrors({ global: message });
+            const parsed = parseApiError(
+                error,
+                "Não foi possível concluir seu cadastro. Tente novamente."
+            );
+            setErrors({
+                ...mapUserFieldErrors(parsed.fields),
+                global: parsed.message,
+            });
         } finally {
             submittingRef.current = false;
             setIsSubmitting(false);
@@ -202,6 +223,40 @@ export default function SignUpPage(): React.JSX.Element {
                         {errors.email && (
                             <p id="signup-email-error" className={ERROR_TEXT_CLASS}>
                                 {errors.email}
+                            </p>
+                        )}
+                    </div>
+
+                    <div>
+                        <label
+                            htmlFor="signup-phone"
+                            className="mb-1.5 block text-sm font-semibold text-heading"
+                        >
+                            Telefone / WhatsApp
+                        </label>
+                        <input
+                            id="signup-phone"
+                            type="tel"
+                            inputMode="numeric"
+                            autoComplete="tel"
+                            disabled={isSubmitting}
+                            placeholder="(00) 00000-0000"
+                            value={phone}
+                            aria-invalid={Boolean(errors.phone)}
+                            aria-describedby={errors.phone ? "signup-phone-error" : undefined}
+                            onChange={(event) => {
+                                setPhone(formatPhone(event.target.value));
+                                clearFieldError("phone");
+                            }}
+                            className={`block min-h-11 w-full rounded-base border bg-neutral-secondary-low px-3 py-2.5 text-sm text-heading shadow-xs placeholder:text-body focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                                errors.phone
+                                    ? "border-red-500 focus:border-red-500"
+                                    : "border-default-medium focus:border-brand"
+                            }`}
+                        />
+                        {errors.phone && (
+                            <p id="signup-phone-error" className={ERROR_TEXT_CLASS}>
+                                {errors.phone}
                             </p>
                         )}
                     </div>
@@ -339,6 +394,11 @@ export default function SignUpPage(): React.JSX.Element {
                         }}
                     />
                 </div>
+
+                <p className="text-xs text-body">
+                    Nesta versão sem autenticação, nome, e-mail, telefone e dados escolares
+                    (quando o curso ou série for informado) são salvos no servidor.
+                </p>
 
                 <button
                     type="submit"
