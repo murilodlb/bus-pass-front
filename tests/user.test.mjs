@@ -1679,13 +1679,13 @@ test("UserProfileView disables Salvar alterações via SaveChangesButton when is
         React.createElement(UserProfileView, makeProfileViewProps({ isDirty: false }))
     );
     assert.match(cleanHtml, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Salvar alterações<\/button>/);
-    assert.ok(cleanHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(cleanHtml.includes("Nenhuma alteração realizada"));
 
     const dirtyHtml = renderToStaticMarkup(
         React.createElement(UserProfileView, makeProfileViewProps({ isDirty: true }))
     );
     assert.match(dirtyHtml, /<button[^>]*type="submit"(?![^>]*disabled="")[^>]*>Salvar alterações<\/button>/);
-    assert.ok(!dirtyHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(!dirtyHtml.includes("Nenhuma alteração realizada"));
 });
 
 test("toStudentPassProfile never leaks UFRN or Noite when school profile is absent", () => {
