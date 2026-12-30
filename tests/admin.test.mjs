@@ -596,9 +596,9 @@ test("TripForm fixes error bindings, removes unused router/effect, and supports 
     );
     assert.ok(editHtml.includes("Salvar Alterações"));
     assert.match(editHtml, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Salvar Alterações<\/button>/);
-    assert.ok(editHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(editHtml.includes("Nenhuma alteração realizada"));
     assert.doesNotMatch(createHtml, /disabled=""/);
-    assert.ok(!createHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(!createHtml.includes("Nenhuma alteração realizada"));
 
     const { hasTripChanges } = TripFormModule;
     assert.equal(typeof hasTripChanges, "function");
