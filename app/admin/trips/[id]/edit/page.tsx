@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import LoadingSpinner from "@/components/LoadingSpinner";
-import TripForm from "@/components/TripForm";
+import TripForm, { hasTripChanges } from "@/components/TripForm";
 import { getTripById, updateTrip } from "@/services/trips";
 import { TripType } from "@/types/trip";
 
@@ -61,6 +61,10 @@ const EditTrip = () => {
     };
 
     const handleUpdateTrip = async (updatedData: TripType): Promise<void> => {
+        if (tripData && !hasTripChanges(tripData, updatedData)) {
+            return;
+        }
+
         setIsSubmitting(true);
         setSubmitError(null);
 

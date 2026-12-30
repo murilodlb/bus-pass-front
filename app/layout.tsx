@@ -1,17 +1,13 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import AppShell from "@/components/AppShell";
 import { ThemeProvider } from "@/components/ThemeProvider";
 
-const geistSans = Geist({
-    variable: "--font-geist-sans",
+const inter = Inter({
     subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-    variable: "--font-geist-mono",
-    subsets: ["latin"],
+    variable: "--font-inter",
+    display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -25,7 +21,7 @@ export default function RootLayout({
     children: React.ReactNode;
 }>) {
     return (
-        <html lang="pt-BR" suppressHydrationWarning>
+        <html lang="pt-BR" className={inter.variable} suppressHydrationWarning>
         <head>
             <script
                 dangerouslySetInnerHTML={{
@@ -34,7 +30,7 @@ export default function RootLayout({
             />
         </head>
         <body
-            className={`${geistSans.variable} ${geistMono.variable} min-h-screen bg-neutral-primary text-heading`}
+            className="font-sans min-h-screen bg-neutral-primary text-heading"
         >
             <ThemeProvider>
                 <AppShell>{children}</AppShell>

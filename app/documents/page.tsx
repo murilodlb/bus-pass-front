@@ -4,7 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DocumentCardItem } from "@/types/document";
 import { readDocuments } from "@/services/documents";
-import { mergeDocumentsWithGhosts } from "@/lib/documents";
+import {
+    formatDocumentTimestamp,
+    mergeDocumentsWithGhosts,
+    resolveDocumentFileUrl,
+} from "@/lib/documents";
 import { getCurrentUserId } from "@/lib/session";
 import LoadingSpinner from "@/components/LoadingSpinner";
 
@@ -40,7 +44,7 @@ function renderDocumentStatus(status: DocumentCardItem["status"]) {
             );
         case "REJEITADO":
             return (
-                <span className="text-status-rejected font-medium flex items-center gap-1 shrink-0 text-sm">
+                <span className="text-status-rejected dark:text-red-300 font-medium flex items-center gap-1 shrink-0 text-sm">
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                     </svg>
@@ -91,7 +95,7 @@ export function DocumentsPageView({
                     role="alert"
                     className="mb-5 p-4 bg-red-500/10 border border-red-500/40 rounded-base flex flex-wrap items-center justify-between gap-3"
                 >
-                    <p className="text-status-rejected text-sm">{fetchError}</p>
+                    <p className="text-red-700 dark:text-red-300 text-sm">{fetchError}</p>
                     <button
                         type="button"
                         onClick={onRetry}
@@ -106,63 +110,85 @@ export function DocumentsPageView({
                 <LoadingSpinner />
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-5">
-                    {documents.map((doc) => (
-                        <div
-                            key={doc.key}
-                            className="bg-neutral-primary-soft p-5 border border-default rounded-base shadow-xs flex flex-col h-full"
-                        >
-                            <div className="flex justify-between items-start gap-2 mb-4">
-                                <h2 className="text-lg font-semibold text-heading truncate">
-                                    {doc.label}
-                                </h2>
-                                {renderDocumentStatus(doc.status)}
-                            </div>
+                    {documents.map((doc) => {
+                        const rejectionReason =
+                            doc.status === "REJEITADO" ? doc.rejectionReason?.trim() : "";
+                        const uploadedLabel = formatDocumentTimestamp(doc.uploadedAt);
+                        const reviewedLabel = formatDocumentTimestamp(doc.reviewedAt);
+                        const safeFileUrl = resolveDocumentFileUrl(doc.filePath);
 
-                            <div className="mt-auto pt-4 border-t border-default flex justify-between items-center gap-3">
-                                {doc.status === "NÃO ENVIADO" ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => onAttachDocument(doc.code)}
-                                        className="w-full text-center text-sm font-medium text-brand-text bg-brand hover:bg-brand-strong rounded-base py-2 transition-colors cursor-pointer"
-                                    >
-                                        Anexar Arquivo
-                                    </button>
-                                ) : (
-                                    <>
-                                        {doc.filePath ? (
-                                            <a
-                                                href={doc.filePath}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="text-sm text-body hover:text-heading hover:underline truncate"
-                                            >
-                                                Ver arquivo ({doc.fileName})
-                                            </a>
-                                        ) : (
-                                            <span className="text-sm text-body truncate">
-                                                {doc.fileName}
-                                            </span>
-                                        )}
+                        return (
+                            <div
+                                key={doc.key}
+                                className="bg-neutral-primary-soft p-5 border border-default rounded-base shadow-xs flex flex-col h-full"
+                            >
+                                <div className="flex justify-between items-start gap-2 mb-4">
+                                    <h2 className="text-lg font-semibold text-heading truncate">
+                                        {doc.label}
+                                    </h2>
+                                    {renderDocumentStatus(doc.status)}
+                                </div>
 
-                                        {doc.status === "REJEITADO" &&
-                                            doc.id !== undefined &&
-                                            (() => {
-                                                const documentId = doc.id;
-                                                return (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => onResubmitDocument(documentId)}
-                                                        className="text-sm font-medium text-status-rejected hover:underline shrink-0 cursor-pointer"
-                                                    >
-                                                        Reenviar
-                                                    </button>
-                                                );
-                                            })()}
-                                    </>
+                                {rejectionReason && (
+                                    <div className="mb-4 p-3 rounded-base bg-red-500/10 border border-red-500/30 text-sm text-red-700 dark:text-red-300">
+                                        <p className="font-semibold">Motivo da rejeição:</p>
+                                        <p className="mt-1">{rejectionReason}</p>
+                                    </div>
                                 )}
+
+                                {(uploadedLabel || reviewedLabel) && (
+                                    <div className="mb-4 space-y-1 text-xs text-body">
+                                        {uploadedLabel && <p>Enviado em {uploadedLabel}</p>}
+                                        {reviewedLabel && <p>Analisado em {reviewedLabel}</p>}
+                                    </div>
+                                )}
+
+                                <div className="mt-auto pt-4 border-t border-default flex justify-between items-center gap-3">
+                                    {doc.status === "NÃO ENVIADO" ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => onAttachDocument(doc.code)}
+                                            className="w-full text-center text-sm font-medium text-brand-text bg-brand hover:bg-brand-strong rounded-base py-2 transition-colors cursor-pointer"
+                                        >
+                                            Anexar Arquivo
+                                        </button>
+                                    ) : (
+                                        <>
+                                            {safeFileUrl ? (
+                                                <a
+                                                    href={safeFileUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="text-sm text-body hover:text-heading hover:underline truncate"
+                                                >
+                                                    Ver arquivo ({doc.fileName})
+                                                </a>
+                                            ) : (
+                                                <span className="text-sm text-body truncate">
+                                                    {doc.fileName}
+                                                </span>
+                                            )}
+
+                                            {doc.status === "REJEITADO" &&
+                                                doc.id !== undefined &&
+                                                (() => {
+                                                    const documentId = doc.id;
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onResubmitDocument(documentId)}
+                                                            className="text-sm font-medium text-status-rejected dark:text-red-300 hover:underline shrink-0 cursor-pointer"
+                                                        >
+                                                            Reenviar
+                                                        </button>
+                                                    );
+                                                })()}
+                                        </>
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
         </div>

@@ -13,6 +13,11 @@ export interface ConfirmActionModalProps {
     tone?: "danger" | "brand";
     isProcessing?: boolean;
     fallbackFocusElementId?: string;
+    reasonLabel?: string;
+    reasonPlaceholder?: string;
+    reasonValue?: string;
+    reasonMaxLength?: number;
+    onReasonChange?: (value: string) => void;
     onConfirm: () => void;
     onCancel: () => void;
 }
@@ -31,11 +36,17 @@ export default function ConfirmActionModal({
     tone = "danger",
     isProcessing = false,
     fallbackFocusElementId,
+    reasonLabel,
+    reasonPlaceholder,
+    reasonValue = "",
+    reasonMaxLength,
+    onReasonChange,
     onConfirm,
     onCancel,
 }: ConfirmActionModalProps): React.JSX.Element | null {
     const titleId = useId();
     const descriptionId = useId();
+    const reasonId = useId();
     const dialogRef = useRef<HTMLDivElement | null>(null);
     const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
     const onCancelRef = useRef(onCancel);
@@ -173,6 +184,34 @@ export default function ConfirmActionModal({
                 {detailText && (
                     <div className="mt-4 rounded-base border border-default bg-neutral-secondary-low px-4 py-3 text-sm font-semibold text-heading">
                         {detailText}
+                    </div>
+                )}
+
+                {(reasonLabel !== undefined || onReasonChange !== undefined) && (
+                    <div className="mt-4 space-y-1.5">
+                        {reasonLabel && (
+                            <label
+                                htmlFor={reasonId}
+                                className="block text-sm font-semibold text-heading"
+                            >
+                                {reasonLabel}
+                            </label>
+                        )}
+                        <textarea
+                            id={reasonId}
+                            rows={3}
+                            value={reasonValue}
+                            maxLength={reasonMaxLength}
+                            placeholder={reasonPlaceholder}
+                            disabled={isProcessing}
+                            onChange={(event) => onReasonChange?.(event.target.value)}
+                            className="w-full rounded-base border border-default-medium bg-neutral-secondary-low px-3 py-2 text-sm text-heading placeholder:text-body focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60"
+                        />
+                        {reasonMaxLength !== undefined && (
+                            <p className="text-right text-xs text-body">
+                                {reasonValue.length}/{reasonMaxLength}
+                            </p>
+                        )}
                     </div>
                 )}
 

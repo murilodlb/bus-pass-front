@@ -8,6 +8,12 @@ export type DocumentStatusValue = "PENDENTE" | "APROVADO" | "REJEITADO" | "REPRO
 
 export type DocumentDisplayStatus = "NÃO ENVIADO" | "PENDENTE" | "APROVADO" | "REJEITADO";
 
+export type StorageProvider = "LOCAL" | "EXTERNAL_URL" | "GOOGLE_DRIVE";
+
+export interface RejectDocumentPayload {
+    rejectionReason?: string;
+}
+
 export interface DocumentType {
     id: number;
     userId: number;
@@ -15,7 +21,13 @@ export interface DocumentType {
     filePath: string;
     status: DocumentStatusValue | string;
     type: BackendDocumentCode | string;
+    storageProvider?: StorageProvider | null;
+    rejectionReason?: string | null;
+    uploadedAt?: string | null;
+    reviewedAt?: string | null;
 }
+
+export type DocumentResponse = DocumentType;
 
 export interface DocumentCardItem {
     key: string;
@@ -25,4 +37,8 @@ export interface DocumentCardItem {
     fileName: string;
     filePath: string | null;
     status: DocumentDisplayStatus;
+    storageProvider?: StorageProvider | null;
+    rejectionReason?: string | null;
+    uploadedAt?: string | null;
+    reviewedAt?: string | null;
 }

@@ -1,4 +1,10 @@
-import { BackendDocumentCode, DocumentType } from "@/types/document";
+import {
+    BackendDocumentCode,
+    DocumentResponse,
+    DocumentType,
+    RejectDocumentPayload,
+} from "@/types/document";
+import { MAX_REJECTION_REASON_LENGTH } from "@/lib/documents";
 import api from "./api";
 
 // CRUD Documentos
@@ -29,6 +35,16 @@ export async function getDocumentById(documentId: number): Promise<DocumentType>
         return response.data;
     } catch (error) {
         console.error("Erro ao buscar documento por ID:", error);
+        throw error;
+    }
+}
+
+export async function getPendingDocuments(): Promise<DocumentResponse[]> {
+    try {
+        const response = await api.get<DocumentResponse[]>("/documents/pending");
+        return response.data;
+    } catch (error) {
+        console.error("Erro ao listar documentos pendentes:", error);
         throw error;
     }
 }
@@ -89,9 +105,17 @@ export async function approveDocument(documentId: number): Promise<DocumentType>
     }
 }
 
-export async function rejectDocument(documentId: number): Promise<DocumentType> {
+export async function rejectDocument(
+    documentId: number,
+    rejectionReason?: string
+): Promise<DocumentType> {
+    const trimmedReason = rejectionReason?.trim();
+    const payload: RejectDocumentPayload | undefined = trimmedReason
+        ? { rejectionReason: trimmedReason.slice(0, MAX_REJECTION_REASON_LENGTH) }
+        : undefined;
+
     try {
-        const response = await api.put<DocumentType>(`/documents/${documentId}/reject`);
+        const response = await api.put<DocumentType>(`/documents/${documentId}/reject`, payload);
         return response.data;
     } catch (error) {
         console.error("Erro ao reprovar documento:", error);

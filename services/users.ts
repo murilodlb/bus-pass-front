@@ -1,18 +1,41 @@
+import { getHttpErrorStatus, parseApiError } from "@/lib/api-errors";
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import {
     DEFAULT_DEMO_USER_ID,
     USER_ID_STORAGE_KEY,
     clearCurrentUserId,
 } from "@/lib/session";
-import { formatCpf, formatPhone, stripDigits } from "@/lib/user";
+import {
+    applyPersistedStudentProfile,
+    computeProfileChanges,
+    formatCpf,
+    formatPhone,
+    isStudyShift,
+    mapStudentProfileFieldErrors,
+    mapUserFieldErrors,
+    normalizeSchoolText,
+    normalizeStudyShift,
+    stripDigits,
+    toProfileSnapshot,
+    validateStudentProfileInput,
+    validateUserPhoneInput,
+} from "@/lib/user";
+import api from "@/services/api";
+import { FormErrors } from "@/types/form";
 import {
     LoginPayload,
     SignUpPayload,
+    StudentProfile,
     UpdateUserProfilePayload,
+    UpsertStudentProfilePayload,
+    UpdateUserPhonePayload,
+    User,
     UserProfile,
+    CreateUserPayload,
 } from "@/types/user";
 
 export const USER_PROFILES_STORAGE_KEY = "bus-pass-users";
+export const USER_BOARDING_POINTS_STORAGE_KEY = "bus-pass-boarding-points";
 
 export class UserServiceError extends Error {
     constructor(message: string) {
@@ -35,7 +58,8 @@ const DEFAULT_DEMO_PROFILE: UserProfile = {
     email: "estudante@escola.edu.br",
     phone: "",
     institution: HOME_STUDENT_PROFILE.institution,
-    shift: "NOITE",
+    courseName: "",
+    shift: "NOTURNO",
     boardingPoint: "",
 };
 
@@ -82,6 +106,15 @@ function digestCredential(userId: number, password: string): string {
     return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function normalizeStoredProfile(rawProfile: UserProfile): UserProfile {
+    const legacyRaw = rawProfile as UserProfile & { courseName?: unknown; shift?: unknown };
+    return {
+        ...rawProfile,
+        courseName: typeof legacyRaw.courseName === "string" ? legacyRaw.courseName : "",
+        shift: normalizeStudyShift(legacyRaw.shift) ?? DEFAULT_DEMO_PROFILE.shift,
+    };
+}
+
 function readRecords(storage?: StorageLike | null): StoredUserRecord[] {
     if (fallbackDirty) {
         return cloneRecords(fallbackUserRecords);
@@ -101,7 +134,10 @@ function readRecords(storage?: StorageLike | null): StoredUserRecord[] {
         if (!Array.isArray(parsed)) {
             return [];
         }
-        return parsed as StoredUserRecord[];
+        return (parsed as StoredUserRecord[]).map((record) => ({
+            ...record,
+            profile: normalizeStoredProfile(record.profile),
+        }));
     } catch {
         return cloneRecords(fallbackUserRecords);
     }
@@ -236,7 +272,8 @@ export async function registerUser(
         cpf: formatCpf(cpfDigits),
         email: normalizedEmail,
         phone: "",
-        institution: payload.institution.trim(),
+        institution: normalizeSchoolText(payload.institution),
+        courseName: normalizeSchoolText(payload.courseName ?? ""),
         shift: payload.shift,
         boardingPoint: "",
     };
@@ -305,7 +342,8 @@ export async function updateUserProfile(
         name: payload.name.trim(),
         email: normalizedEmail,
         phone: formatPhone(payload.phone),
-        institution: payload.institution.trim(),
+        institution: normalizeSchoolText(payload.institution),
+        courseName: normalizeSchoolText(payload.courseName),
         shift: payload.shift,
         boardingPoint: (payload.boardingPoint ?? "").trim(),
     };
@@ -327,4 +365,276 @@ export async function logoutUser(storage?: StorageLike | null): Promise<void> {
     // await api.post("/auth/logout");
     fallbackActiveUserId = null;
     clearCurrentUserId(storage);
+}
+
+/**
+ * Fetches the authenticated student's institutional profile, returning null when none exists yet (404).
+ */
+export async function getStudentProfile(userId: number): Promise<StudentProfile | null> {
+    try {
+        const response = await api.get<StudentProfile>(`/students/${userId}/profile`);
+        return response.data;
+    } catch (error: unknown) {
+        if (getHttpErrorStatus(error) === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+/**
+ * Creates or updates the student's institutional profile with normalized text fields.
+ */
+export async function upsertStudentProfile(
+    userId: number,
+    payload: UpsertStudentProfilePayload
+): Promise<StudentProfile> {
+    const normalizedPayload: UpsertStudentProfilePayload = {
+        instituteName: normalizeSchoolText(payload.instituteName),
+        courseName: normalizeSchoolText(payload.courseName),
+        shift: payload.shift,
+    };
+    const response = await api.put<StudentProfile>(`/students/${userId}/profile`, normalizedPayload);
+    return response.data;
+}
+
+export async function listUsers(): Promise<User[]> {
+    const response = await api.get<User[]>("/users");
+    return Array.isArray(response.data) ? response.data : [];
+}
+
+export async function getUserById(userId: number): Promise<User | null> {
+    try {
+        const response = await api.get<User>(`/users/${userId}`);
+        return response.data;
+    } catch (error: unknown) {
+        if (getHttpErrorStatus(error) === 404) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+export async function createUser(payload: CreateUserPayload): Promise<User> {
+    const normalizedPayload: CreateUserPayload = {
+        name: normalizeSchoolText(payload.name),
+        email: payload.email.trim().toLowerCase(),
+        phone: stripDigits(payload.phone),
+    };
+    const response = await api.post<User>("/users", normalizedPayload);
+    return response.data;
+}
+
+export async function updateUserPhone(
+    userId: number,
+    payload: UpdateUserPhonePayload
+): Promise<User> {
+    const normalizedPayload: UpdateUserPhonePayload = {
+        phone: stripDigits(payload.phone),
+    };
+    const response = await api.patch<User>(`/users/${userId}/phone`, normalizedPayload);
+    return response.data;
+}
+
+export interface SaveProfileChangesInput {
+    institution: string;
+    courseName: string;
+    shift: string;
+    phone: string;
+    boardingPoint: string;
+}
+
+export interface SaveProfileChangesDeps {
+    hasStudentProfile?: boolean;
+    upsertStudent?: typeof upsertStudentProfile;
+    patchPhone?: typeof updateUserPhone;
+    persistBoardingPoint?: typeof saveLocalBoardingPoint;
+}
+
+export type SaveProfileChangesResult =
+    | {
+          ok: true;
+          noChanges?: boolean;
+          schoolSaved: boolean;
+          phoneSaved: boolean;
+          profile: UserProfile;
+      }
+    | {
+          ok: false;
+          schoolSaved: boolean;
+          phoneSaved: boolean;
+          profile: UserProfile;
+          errors: FormErrors;
+      };
+
+export async function saveProfileChanges(
+    currentProfile: UserProfile,
+    input: SaveProfileChangesInput,
+    deps?: SaveProfileChangesDeps
+): Promise<SaveProfileChangesResult> {
+    const hasStudentProfile = deps?.hasStudentProfile ?? true;
+    const changes = computeProfileChanges(
+        toProfileSnapshot(currentProfile, { hasStudentProfile }),
+        input
+    );
+
+    if (!changes.hasChanges) {
+        return {
+            ok: true,
+            noChanges: true,
+            schoolSaved: false,
+            phoneSaved: false,
+            profile: currentProfile,
+        };
+    }
+
+    const validationErrors: FormErrors = {
+        ...(changes.schoolChanged
+            ? validateStudentProfileInput({
+                  instituteName: input.institution,
+                  courseName: input.courseName,
+                  shift: input.shift,
+              })
+            : {}),
+        ...(changes.phoneChanged ? validateUserPhoneInput(input.phone) : {}),
+    };
+
+    if (
+        Object.keys(validationErrors).length > 0 ||
+        (changes.schoolChanged && !isStudyShift(input.shift))
+    ) {
+        return {
+            ok: false,
+            schoolSaved: false,
+            phoneSaved: false,
+            profile: currentProfile,
+            errors: validationErrors,
+        };
+    }
+
+    const upsertStudent = deps?.upsertStudent ?? upsertStudentProfile;
+    const patchPhone = deps?.patchPhone ?? updateUserPhone;
+    const persistBoardingPoint = deps?.persistBoardingPoint ?? saveLocalBoardingPoint;
+
+    let schoolSaved = false;
+    let phoneSaved = false;
+    let workingProfile = currentProfile;
+
+    try {
+        if (changes.schoolChanged && isStudyShift(input.shift)) {
+            const savedStudent = await upsertStudent(currentProfile.id, {
+                instituteName: input.institution,
+                courseName: input.courseName,
+                shift: input.shift,
+            });
+            workingProfile = applyPersistedStudentProfile(workingProfile, savedStudent);
+            schoolSaved = true;
+        }
+
+        if (changes.boardingPointChanged) {
+            persistBoardingPoint(currentProfile.id, input.boardingPoint);
+            workingProfile = {
+                ...workingProfile,
+                boardingPoint: input.boardingPoint.trim(),
+            };
+        }
+
+        if (changes.phoneChanged) {
+            const updatedUser = await patchPhone(currentProfile.id, {
+                phone: input.phone,
+            });
+            if (typeof updatedUser.phone === "string") {
+                workingProfile = {
+                    ...workingProfile,
+                    phone: formatPhone(updatedUser.phone),
+                };
+            }
+            phoneSaved = true;
+        }
+
+        return {
+            ok: true,
+            noChanges: false,
+            schoolSaved,
+            phoneSaved,
+            profile: workingProfile,
+        };
+    } catch (error) {
+        const parsed = parseApiError(
+            error,
+            "Não foi possível salvar suas alterações. Tente novamente."
+        );
+        const globalMessage = schoolSaved
+            ? `Dados escolares salvos, mas não foi possível atualizar o telefone: ${parsed.message}`
+            : parsed.message;
+
+        return {
+            ok: false,
+            schoolSaved,
+            phoneSaved,
+            profile: workingProfile,
+            errors: {
+                ...mapStudentProfileFieldErrors(parsed.fields),
+                ...mapUserFieldErrors(parsed.fields),
+                global: globalMessage,
+            },
+        };
+    }
+}
+
+export function getLocalBoardingPoint(
+    userId: number,
+    storage?: Pick<Storage, "getItem"> | null
+): string {
+    const resolvedStorage =
+        storage === undefined
+            ? typeof window !== "undefined"
+                ? window.localStorage
+                : null
+            : storage;
+    if (!resolvedStorage) {
+        return "";
+    }
+    try {
+        const raw = resolvedStorage.getItem(USER_BOARDING_POINTS_STORAGE_KEY);
+        if (!raw) {
+            return "";
+        }
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return "";
+        }
+        const value = (parsed as Record<string, unknown>)[String(userId)];
+        return typeof value === "string" ? value : "";
+    } catch {
+        return "";
+    }
+}
+
+export function saveLocalBoardingPoint(
+    userId: number,
+    boardingPoint: string,
+    storage?: Pick<Storage, "getItem" | "setItem"> | null
+): void {
+    const resolvedStorage =
+        storage === undefined
+            ? typeof window !== "undefined"
+                ? window.localStorage
+                : null
+            : storage;
+    if (!resolvedStorage) {
+        return;
+    }
+    try {
+        const raw = resolvedStorage.getItem(USER_BOARDING_POINTS_STORAGE_KEY);
+        const parsed = raw ? (JSON.parse(raw) as unknown) : {};
+        const map =
+            parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? { ...(parsed as Record<string, string>) }
+                : {};
+        map[String(userId)] = boardingPoint.trim();
+        resolvedStorage.setItem(USER_BOARDING_POINTS_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+        // Ignore storage write failures (e.g. private browsing quota errors).
+    }
 }

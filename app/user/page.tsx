@@ -3,40 +3,56 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+    CreateUserFormValues,
     ProfileFormValues,
     UserProfileView,
 } from "@/components/UserProfileView";
-import { getCurrentUserId } from "@/lib/session";
-import { validateProfileUpdateInput } from "@/lib/user";
+import { parseApiError } from "@/lib/api-errors";
+import { getCurrentUserId, setCurrentUserId } from "@/lib/session";
 import {
-    UserServiceError,
-    getUserProfile,
+    applyPersistedStudentProfile,
+    computeProfileChanges,
+    mapUserFieldErrors,
+    mergeUserProfile,
+    toProfileSnapshot,
+    validateCreateUserInput,
+} from "@/lib/user";
+import {
+    createUser,
+    getLocalBoardingPoint,
+    getStudentProfile,
+    getUserById,
+    listUsers,
     logoutUser,
-    updateUserProfile,
+    saveProfileChanges,
 } from "@/services/users";
 import { FormErrors } from "@/types/form";
-import { ShiftOption, UserProfile } from "@/types/user";
+import { User, UserProfile } from "@/types/user";
 
 const EMPTY_FORM_VALUES: ProfileFormValues = {
     name: "",
     email: "",
     phone: "",
     institution: "",
-    shift: "NOITE",
+    courseName: "",
+    shift: "",
     boardingPoint: "",
 };
 
-function isShiftOption(value: string): value is ShiftOption {
-    return value === "MANHA" || value === "TARDE" || value === "NOITE";
-}
+const EMPTY_CREATE_USER_VALUES: CreateUserFormValues = {
+    name: "",
+    email: "",
+    phone: "",
+};
 
-function toFormValues(profile: UserProfile): ProfileFormValues {
+function toFormValues(profile: UserProfile, hasStudentProfile: boolean): ProfileFormValues {
     return {
         name: profile.name,
         email: profile.email,
         phone: profile.phone,
         institution: profile.institution,
-        shift: profile.shift,
+        courseName: profile.courseName,
+        shift: hasStudentProfile ? profile.shift : "",
         boardingPoint: profile.boardingPoint ?? "",
     };
 }
@@ -47,6 +63,16 @@ export default function UserProfilePage(): React.JSX.Element {
     const [formValues, setFormValues] = useState<ProfileFormValues>(EMPTY_FORM_VALUES);
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [userNotFoundId, setUserNotFoundId] = useState<number | null>(null);
+    const [availableUsers, setAvailableUsers] = useState<User[]>([]);
+    const [listUsersError, setListUsersError] = useState<string | null>(null);
+    const [createUserValues, setCreateUserValues] =
+        useState<CreateUserFormValues>(EMPTY_CREATE_USER_VALUES);
+    const [createUserErrors, setCreateUserErrors] = useState<FormErrors>({});
+    const [isCreatingUser, setIsCreatingUser] = useState<boolean>(false);
+    const [hasStudentProfile, setHasStudentProfile] = useState<boolean>(false);
+    const [isStudentProfileIncomplete, setIsStudentProfileIncomplete] = useState<boolean>(false);
+    const [studentProfileError, setStudentProfileError] = useState<string | null>(null);
     const [errors, setErrors] = useState<FormErrors>({});
     const [isSaving, setIsSaving] = useState<boolean>(false);
     const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
@@ -55,22 +81,89 @@ export default function UserProfilePage(): React.JSX.Element {
 
     const mountedRef = useRef<boolean>(true);
     const savingRef = useRef<boolean>(false);
+    const creatingRef = useRef<boolean>(false);
 
     useEffect(() => {
         mountedRef.current = true;
         let cancelled = false;
 
         const loadProfile = async (): Promise<void> => {
+            const userId = getCurrentUserId();
             try {
-                const loaded = await getUserProfile(getCurrentUserId());
-                if (!cancelled) {
-                    setProfile(loaded);
-                    setFormValues(toFormValues(loaded));
-                    setLoadError(null);
+                const [userResult, studentResult] = await Promise.allSettled([
+                    getUserById(userId),
+                    getStudentProfile(userId),
+                ]);
+
+                if (cancelled) {
+                    return;
                 }
+
+                if (userResult.status === "rejected") {
+                    const parsed = parseApiError(
+                        userResult.reason,
+                        "Não foi possível carregar os dados da sua conta."
+                    );
+                    setProfile(null);
+                    setUserNotFoundId(null);
+                    setAvailableUsers([]);
+                    setLoadError(parsed.message);
+                    return;
+                }
+
+                if (userResult.value === null) {
+                    setProfile(null);
+                    setLoadError(null);
+                    setUserNotFoundId(userId);
+                    setListUsersError(null);
+                    try {
+                        const users = await listUsers();
+                        if (!cancelled) {
+                            setAvailableUsers(users);
+                            setListUsersError(null);
+                        }
+                    } catch (listError) {
+                        if (!cancelled) {
+                            setAvailableUsers([]);
+                            setListUsersError(
+                                parseApiError(
+                                    listError,
+                                    "Não foi possível listar os cadastros existentes."
+                                ).message
+                            );
+                        }
+                    }
+                    return;
+                }
+
+                let studentValue = null;
+                if (studentResult.status === "fulfilled") {
+                    studentValue = studentResult.value;
+                    setHasStudentProfile(studentValue !== null);
+                    setIsStudentProfileIncomplete(studentValue === null);
+                    setStudentProfileError(null);
+                } else {
+                    const parsed = parseApiError(
+                        studentResult.reason,
+                        "Não foi possível carregar seus dados escolares."
+                    );
+                    setHasStudentProfile(false);
+                    setStudentProfileError(parsed.message);
+                    setIsStudentProfileIncomplete(false);
+                }
+
+                const merged = mergeUserProfile(userResult.value, studentValue, {
+                    boardingPoint: getLocalBoardingPoint(userId),
+                });
+                setUserNotFoundId(null);
+                setAvailableUsers([]);
+                setProfile(merged);
+                setFormValues(toFormValues(merged, studentValue !== null));
+                setLoadError(null);
             } catch {
                 if (!cancelled) {
                     setProfile(null);
+                    setUserNotFoundId(null);
                     setLoadError("Não foi possível carregar os dados da sua conta.");
                 }
             } finally {
@@ -91,7 +184,110 @@ export default function UserProfilePage(): React.JSX.Element {
     const handleRetryLoad = (): void => {
         setIsLoading(true);
         setLoadError(null);
+        setUserNotFoundId(null);
+        setListUsersError(null);
+        setStudentProfileError(null);
         setReloadToken((prev) => prev + 1);
+    };
+
+    const handleRetryStudentProfile = async (): Promise<void> => {
+        const userId = profile?.id ?? getCurrentUserId();
+        setStudentProfileError(null);
+        try {
+            const student = await getStudentProfile(userId);
+            if (!mountedRef.current) {
+                return;
+            }
+            if (student === null) {
+                setHasStudentProfile(false);
+                setIsStudentProfileIncomplete(true);
+                return;
+            }
+            setHasStudentProfile(true);
+            setIsStudentProfileIncomplete(false);
+            setProfile((prev) => (prev ? applyPersistedStudentProfile(prev, student) : prev));
+            setFormValues((prev) => ({
+                ...prev,
+                institution: student.instituteName,
+                courseName: student.courseName,
+                shift: student.shift,
+            }));
+        } catch (error) {
+            if (!mountedRef.current) {
+                return;
+            }
+            const parsed = parseApiError(
+                error,
+                "Não foi possível carregar seus dados escolares."
+            );
+            setStudentProfileError(parsed.message);
+        }
+    };
+
+    const handleSelectExistingUser = (userId: number): void => {
+        setCurrentUserId(userId);
+        setIsLoading(true);
+        setLoadError(null);
+        setUserNotFoundId(null);
+        setCreateUserErrors({});
+        setReloadToken((prev) => prev + 1);
+    };
+
+    const handleCreateUserFieldChange = (
+        field: keyof CreateUserFormValues,
+        value: string
+    ): void => {
+        setCreateUserValues((prev) => ({ ...prev, [field]: value }));
+        setCreateUserErrors((prev) => ({ ...prev, [field]: undefined, global: undefined }));
+    };
+
+    const handleCreateUserSubmit = async (
+        event: React.SubmitEvent<HTMLFormElement>
+    ): Promise<void> => {
+        event.preventDefault();
+        if (creatingRef.current) {
+            return;
+        }
+
+        const validationErrors = validateCreateUserInput(createUserValues);
+        if (Object.keys(validationErrors).length > 0) {
+            setCreateUserErrors(validationErrors);
+            return;
+        }
+
+        creatingRef.current = true;
+        setIsCreatingUser(true);
+        setCreateUserErrors({});
+
+        try {
+            const created = await createUser(createUserValues);
+            if (!mountedRef.current) {
+                return;
+            }
+            setCurrentUserId(created.id);
+            setCreateUserValues(EMPTY_CREATE_USER_VALUES);
+            setIsLoading(true);
+            setUserNotFoundId(null);
+            setLoadError(null);
+            setReloadToken((prev) => prev + 1);
+        } catch (error) {
+            if (!mountedRef.current) {
+                return;
+            }
+            const parsed = parseApiError(
+                error,
+                "Não foi possível criar o usuário. Tente novamente."
+            );
+            setCreateUserErrors({
+                ...mapUserFieldErrors(parsed.fields),
+                global: parsed.message,
+            });
+        } finally {
+            creatingRef.current = false;
+            if (mountedRef.current) {
+                setIsCreatingUser(false);
+            }
+        }
     };
 
     const handleFieldChange = (field: keyof ProfileFormValues, value: string): void => {
@@ -100,26 +296,17 @@ export default function UserProfilePage(): React.JSX.Element {
         setErrors((prev) => ({ ...prev, [field]: undefined, global: undefined }));
     };
 
+    const profileChanges = profile
+        ? computeProfileChanges(
+              toProfileSnapshot(profile, { hasStudentProfile }),
+              formValues
+          )
+        : null;
+    const isDirty = Boolean(profileChanges?.hasChanges);
+
     const handleSubmit = async (event: React.SubmitEvent<HTMLFormElement>): Promise<void> => {
         event.preventDefault();
-        if (!profile || savingRef.current) {
-            return;
-        }
-
-        const validationErrors = validateProfileUpdateInput({
-            name: formValues.name,
-            email: formValues.email,
-            phone: formValues.phone,
-            institution: formValues.institution,
-            shift: formValues.shift,
-        });
-        if (Object.keys(validationErrors).length > 0) {
-            setErrors(validationErrors);
-            setSaveSuccess(false);
-            return;
-        }
-
-        if (!isShiftOption(formValues.shift)) {
+        if (!profile || savingRef.current || !profileChanges?.hasChanges) {
             return;
         }
 
@@ -129,29 +316,47 @@ export default function UserProfilePage(): React.JSX.Element {
         setErrors({});
 
         try {
-            const updated = await updateUserProfile(profile.id, {
-                name: formValues.name,
-                email: formValues.email,
-                phone: formValues.phone,
-                institution: formValues.institution,
-                shift: formValues.shift,
-                boardingPoint: formValues.boardingPoint,
-            });
+            const result = await saveProfileChanges(
+                profile,
+                {
+                    institution: formValues.institution,
+                    courseName: formValues.courseName,
+                    shift: formValues.shift,
+                    phone: formValues.phone,
+                    boardingPoint: formValues.boardingPoint,
+                },
+                { hasStudentProfile }
+            );
             if (!mountedRef.current) {
                 return;
             }
-            setProfile(updated);
-            setFormValues(toFormValues(updated));
-            setSaveSuccess(true);
-        } catch (error) {
-            if (!mountedRef.current) {
-                return;
+
+            const nextHasStudentProfile = hasStudentProfile || result.schoolSaved;
+            if (result.schoolSaved) {
+                setHasStudentProfile(true);
+                setIsStudentProfileIncomplete(false);
+                setStudentProfileError(null);
             }
-            const message =
-                error instanceof UserServiceError
-                    ? error.message
-                    : "Não foi possível salvar suas alterações. Tente novamente.";
-            setErrors({ global: message });
+            if (result.ok) {
+                if (result.noChanges) {
+                    return;
+                }
+                setProfile(result.profile);
+                setFormValues(toFormValues(result.profile, nextHasStudentProfile));
+                setSaveSuccess(true);
+            } else {
+                setProfile(result.profile);
+                if (result.schoolSaved) {
+                    setFormValues((prev) => ({
+                        ...prev,
+                        institution: result.profile.institution,
+                        courseName: result.profile.courseName,
+                        shift: result.profile.shift,
+                        boardingPoint: result.profile.boardingPoint ?? "",
+                    }));
+                }
+                setErrors(result.errors);
+            }
         } finally {
             savingRef.current = false;
             if (mountedRef.current) {
@@ -185,7 +390,17 @@ export default function UserProfilePage(): React.JSX.Element {
             formValues={formValues}
             isLoading={isLoading}
             loadError={loadError}
+            isAccountReadOnly={true}
+            userNotFoundId={userNotFoundId}
+            availableUsers={availableUsers}
+            listUsersError={listUsersError}
+            isCreatingUser={isCreatingUser}
+            createUserValues={createUserValues}
+            createUserErrors={createUserErrors}
+            isStudentProfileIncomplete={isStudentProfileIncomplete}
+            studentProfileError={studentProfileError}
             errors={errors}
+            isDirty={isDirty}
             isSaving={isSaving}
             saveSuccess={saveSuccess}
             isLoggingOut={isLoggingOut}
@@ -194,6 +409,14 @@ export default function UserProfilePage(): React.JSX.Element {
                 void handleSubmit(event);
             }}
             onRetryLoad={handleRetryLoad}
+            onRetryStudentProfile={() => {
+                void handleRetryStudentProfile();
+            }}
+            onSelectExistingUser={handleSelectExistingUser}
+            onCreateUserFieldChange={handleCreateUserFieldChange}
+            onCreateUserSubmit={(event) => {
+                void handleCreateUserSubmit(event);
+            }}
             onLogout={() => {
                 void handleLogout();
             }}

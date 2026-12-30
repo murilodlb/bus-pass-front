@@ -6,6 +6,12 @@ import {
     DemandSummary,
     InstitutionShiftDemand,
 } from "@/types/admin";
+import { DocumentResponse } from "@/types/document";
+import {
+    formatDocumentTimestamp,
+    getDocumentLabel,
+    resolveDocumentFileUrl,
+} from "@/lib/documents";
 
 /**
  * Fallback document review queue used until the Spring Boot API exposes a
@@ -219,10 +225,36 @@ export function filterAdminDocuments(
         }
 
         const haystack = normalizeSearchText(
-            `${item.studentName} ${item.institution} ${item.documentTypeLabel}`
+            `${item.studentName} ${item.studentId} ${item.institution ?? ""} ${item.documentTypeLabel} ${item.fileName}`
         );
         return haystack.includes(normalizedQuery);
     });
+}
+
+function normalizeAdminDocumentStatus(status: string | undefined): AdminDocumentStatus {
+    const upper = (status ?? "").toUpperCase();
+    if (upper === "APROVADO") {
+        return "APROVADO";
+    }
+    if (upper === "REJEITADO" || upper === "REPROVADO") {
+        return "REJEITADO";
+    }
+    return "PENDENTE";
+}
+
+export function mapPendingDocumentToAdminItem(doc: DocumentResponse): AdminDocumentReviewItem {
+    return {
+        id: doc.id,
+        studentId: doc.userId,
+        studentName: `Estudante #${doc.userId}`,
+        documentTypeLabel: getDocumentLabel(doc.type),
+        submittedAt: formatDocumentTimestamp(doc.uploadedAt) ?? "Data não informada",
+        fileName: doc.fileName,
+        filePath: resolveDocumentFileUrl(doc.filePath) ?? "",
+        status: normalizeAdminDocumentStatus(doc.status),
+        otherRequiredDocsApproved: false,
+        source: "api",
+    };
 }
 
 export function applyDocumentDecision(

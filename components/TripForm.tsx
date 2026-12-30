@@ -1,8 +1,42 @@
 'use client';
 
 import { useState } from "react";
+import SaveChangesButton from "@/components/SaveChangesButton";
+import {
+    hasFormChanges,
+    normalizeDateTimeMinute,
+    normalizeTrimmedText,
+} from "@/lib/forms";
 import { FormErrors } from "@/types/form";
 import { TripType } from "@/types/trip";
+
+export function hasTripChanges(
+    initialTrip: TripType,
+    current: Pick<TripType, "origin" | "destination" | "departureTime" | "type" | "details">
+): boolean {
+    const initialSnapshot = {
+        origin: initialTrip.origin,
+        destination: initialTrip.destination,
+        departureTime: initialTrip.departureTime,
+        type: initialTrip.type,
+        details: initialTrip.details ?? "",
+    };
+    const currentSnapshot = {
+        origin: current.origin,
+        destination: current.destination,
+        departureTime: current.departureTime,
+        type: current.type,
+        details: current.details ?? "",
+    };
+
+    return hasFormChanges(initialSnapshot, currentSnapshot, {
+        origin: normalizeTrimmedText,
+        destination: normalizeTrimmedText,
+        departureTime: normalizeDateTimeMinute,
+        type: normalizeTrimmedText,
+        details: normalizeTrimmedText,
+    });
+}
 
 interface TripFormProps {
     trip?: TripType;
@@ -25,9 +59,20 @@ const TripForm = ({ trip, isSubmitting = false, onSubmit }: TripFormProps) => {
         setErrors((prev) => ({ ...prev, [field]: undefined }));
     };
 
+    const isEditMode = Boolean(trip);
+    const isDirty = trip
+        ? hasTripChanges(trip, {
+              origin,
+              destination,
+              departureTime,
+              type,
+              details,
+          })
+        : true;
+
     const handleSubmit = async (event: React.SubmitEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if (isSubmitting) {
+        if (isSubmitting || (isEditMode && !isDirty)) {
             return;
         }
 
@@ -222,17 +267,13 @@ const TripForm = ({ trip, isSubmitting = false, onSubmit }: TripFormProps) => {
                 </div>
             </div>
 
-            <button
-                type="submit"
-                disabled={isSubmitting}
-                className="inline-flex min-h-11 items-center justify-center rounded-base border border-transparent bg-brand px-5 py-2.5 text-sm font-semibold leading-5 text-brand-text shadow-xs transition-colors hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60"
-            >
-                {isSubmitting
-                    ? "Salvando..."
-                    : trip
-                      ? "Salvar Alterações"
-                      : "Cadastrar Viagem"}
-            </button>
+            <SaveChangesButton
+                isDirty={isDirty}
+                isSubmitting={isSubmitting}
+                enforceDirty={isEditMode}
+                label={isEditMode ? "Salvar Alterações" : "Cadastrar Viagem"}
+                submittingLabel="Salvando..."
+            />
         </form>
     );
 };

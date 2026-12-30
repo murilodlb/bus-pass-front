@@ -2,6 +2,8 @@
 
 O **Bus Pass** é um sistema de gerenciamento de viagens e passe livre para estudantes e usuários da prefeitura. Este repositório contém o frontend da aplicação, construído com foco em performance, responsividade e uma excelente experiência de usuário (UX).
 
+> Link do backend: `https://github.com/MarceloJoao/bus-pass`
+
 ## Tecnologias Utilizadas
 
 * **Framework:** [Next.js](https://nextjs.org/) (App Router)
@@ -31,25 +33,77 @@ O **Bus Pass** é um sistema de gerenciamento de viagens e passe livre para estu
 
 ```text
 bus-pass-front/
-├── app/                  # Rotas do Next.js (App Router)
-│   ├── admin/trips/      # Rotas protegidas de administração de viagens
-│   ├── trips/            # Visão de viagens para o passageiro
-│   ├── documents/        # Gestão de anexos e comprovantes
-│   └── layout.tsx        # Layout raiz com Sidebar e BackButton
-├── components/           # Componentes reutilizáveis (UI)
+├── .github/
+│   └── workflows/
+│       └── ci.yml                # Pipeline de CI (typecheck, lint, testes e build)
+├── app/                          # Rotas do Next.js (App Router)
+│   ├── about/                    # Página institucional e FAQ (/about)
+│   ├── admin/                    # Painel da secretaria (/admin)
+│   │   └── trips/                # Gestão administrativa de viagens (lista, nova, detalhe, edição)
+│   ├── documents/                # Gestão de documentos do estudante (lista, envio e reenvio)
+│   ├── home/                     # Painel do estudante e carteirinha digital (/home)
+│   ├── login/                    # Tela de entrada (/login)
+│   ├── trips/                    # Consulta de viagens e detalhes (/trips, /trips/[id])
+│   ├── user/                     # Perfil do estudante e cadastro (/user, /user/sign-up)
+│   ├── verify/[token]/           # Validação pública do QR Code da carteirinha (/verify/[token])
+│   ├── globals.css               # Tokens de tema (claro/escuro), Inter e Tailwind v4
+│   ├── icon.svg                  # Ícone da aplicação (ônibus amarelo)
+│   ├── layout.tsx                # Layout raiz com ThemeProvider, fonte Inter e AppShell
+│   └── page.tsx                  # Landing page pública (/)
+├── components/                   # Componentes reutilizáveis de UI e formulários
+│   ├── AdminDashboardView.tsx
+│   ├── AppShell.tsx
+│   ├── AuthCardShell.tsx
+│   ├── BackButton.tsx
+│   ├── BrandLogo.tsx
+│   ├── ConfirmActionModal.tsx
+│   ├── DigitalPassModal.tsx
+│   ├── DocumentForm.tsx
+│   ├── FaqAccordion.tsx
+│   ├── LoadingSpinner.tsx
+│   ├── PasswordInput.tsx
+│   ├── SearchInput.tsx
 │   ├── Sidebar.tsx
-│   ├── TripsGrid.tsx
+│   ├── ThemeProvider.tsx
+│   ├── ThemeToggle.tsx
+│   ├── TripDetails.tsx
 │   ├── TripForm.tsx
-│   └── SearchInput.tsx
-├── services/             # Integração com a API Spring Boot (Axios)
-│   ├── api.ts            # Instância configurada do Axios
-│   ├── trips.ts          # CRUD de viagens
-│   └── documents.ts      # CRUD de documentos
-├── types/                # Interfaces e Tipos do TypeScript
-│   ├── trip.ts
-│   └── document.ts
-└── globals.css           # Variáveis CSS e configurações do Tailwind v4
-
+│   ├── TripsGrid.tsx
+│   └── UserProfileView.tsx
+├── lib/                          # Regras de negócio puras, validadores e formatadores
+│   ├── about.ts
+│   ├── admin.ts
+│   ├── api-errors.ts
+│   ├── credentials.ts
+│   ├── documents.ts
+│   ├── home.ts
+│   ├── landing.ts
+│   ├── navigation.ts
+│   ├── session.ts
+│   ├── theme.ts
+│   └── user.ts
+├── public/
+│   └── images/
+│       └── landing.jpeg          # Imagem de fundo da landing page
+├── services/                     # Integração HTTP com a API Spring Boot (Axios)
+│   ├── api.ts                    # Instância configurada do Axios (com suporte a FormData)
+│   ├── credentials.ts            # Carteirinha digital e validação por token
+│   ├── documents.ts              # Upload, listagem, aprovação e rejeição de documentos
+│   ├── trips.ts                  # CRUD de viagens
+│   └── users.ts                  # Usuários, perfil estudantil e atualização de telefone
+├── tests/                        # Suíte de testes unitários (node:test)
+│   ├── helpers/render.mjs
+│   └── *.test.mjs
+└── types/                        # Interfaces e tipos TypeScript
+    ├── about.ts
+    ├── admin.ts
+    ├── credential.ts
+    ├── document.ts
+    ├── form.ts
+    ├── home.ts
+    ├── landing.ts
+    ├── trip.ts
+    └── user.ts
 ```
 
 ## Como Executar o Projeto Localmente
@@ -87,3 +141,9 @@ yarn dev
 
 5. **Acesse a aplicação:**
 Abra [http://localhost:3000](https://www.google.com/search?q=http://localhost:3000) no seu navegador.
+
+## Backend
+ Se quiser executar o frontend juntamente com o backend, que também está em desenvolvimento, clone o repositório da API Spring Boot
+```bash
+git clone git@github.com:MarceloJoao/bus-pass.git
+```
