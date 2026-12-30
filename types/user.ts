@@ -31,6 +31,10 @@ export interface CreateUserPayload {
     phone: string;
 }
 
+export interface UpdateUserPhonePayload {
+    phone: string;
+}
+
 export interface UserProfile {
     id: number;
     name: string;

@@ -1,4 +1,4 @@
-import { getHttpErrorStatus } from "@/lib/api-errors";
+import { getHttpErrorStatus, parseApiError } from "@/lib/api-errors";
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import {
     DEFAULT_DEMO_USER_ID,
@@ -6,19 +6,29 @@ import {
     clearCurrentUserId,
 } from "@/lib/session";
 import {
+    applyPersistedStudentProfile,
+    computeProfileChanges,
     formatCpf,
     formatPhone,
+    isStudyShift,
+    mapStudentProfileFieldErrors,
+    mapUserFieldErrors,
     normalizeSchoolText,
     normalizeStudyShift,
     stripDigits,
+    toProfileSnapshot,
+    validateStudentProfileInput,
+    validateUserPhoneInput,
 } from "@/lib/user";
 import api from "@/services/api";
+import { FormErrors } from "@/types/form";
 import {
     LoginPayload,
     SignUpPayload,
     StudentProfile,
     UpdateUserProfilePayload,
     UpsertStudentProfilePayload,
+    UpdateUserPhonePayload,
     User,
     UserProfile,
     CreateUserPayload,
@@ -413,6 +423,163 @@ export async function createUser(payload: CreateUserPayload): Promise<User> {
     };
     const response = await api.post<User>("/users", normalizedPayload);
     return response.data;
+}
+
+export async function updateUserPhone(
+    userId: number,
+    payload: UpdateUserPhonePayload
+): Promise<User> {
+    const normalizedPayload: UpdateUserPhonePayload = {
+        phone: stripDigits(payload.phone),
+    };
+    const response = await api.patch<User>(`/users/${userId}/phone`, normalizedPayload);
+    return response.data;
+}
+
+export interface SaveProfileChangesInput {
+    institution: string;
+    courseName: string;
+    shift: string;
+    phone: string;
+    boardingPoint: string;
+}
+
+export interface SaveProfileChangesDeps {
+    hasStudentProfile?: boolean;
+    upsertStudent?: typeof upsertStudentProfile;
+    patchPhone?: typeof updateUserPhone;
+    persistBoardingPoint?: typeof saveLocalBoardingPoint;
+}
+
+export type SaveProfileChangesResult =
+    | {
+          ok: true;
+          noChanges?: boolean;
+          schoolSaved: boolean;
+          phoneSaved: boolean;
+          profile: UserProfile;
+      }
+    | {
+          ok: false;
+          schoolSaved: boolean;
+          phoneSaved: boolean;
+          profile: UserProfile;
+          errors: FormErrors;
+      };
+
+export async function saveProfileChanges(
+    currentProfile: UserProfile,
+    input: SaveProfileChangesInput,
+    deps?: SaveProfileChangesDeps
+): Promise<SaveProfileChangesResult> {
+    const hasStudentProfile = deps?.hasStudentProfile ?? true;
+    const changes = computeProfileChanges(
+        toProfileSnapshot(currentProfile, { hasStudentProfile }),
+        input
+    );
+
+    if (!changes.hasChanges) {
+        return {
+            ok: true,
+            noChanges: true,
+            schoolSaved: false,
+            phoneSaved: false,
+            profile: currentProfile,
+        };
+    }
+
+    const validationErrors: FormErrors = {
+        ...(changes.schoolChanged
+            ? validateStudentProfileInput({
+                  instituteName: input.institution,
+                  courseName: input.courseName,
+                  shift: input.shift,
+              })
+            : {}),
+        ...(changes.phoneChanged ? validateUserPhoneInput(input.phone) : {}),
+    };
+
+    if (
+        Object.keys(validationErrors).length > 0 ||
+        (changes.schoolChanged && !isStudyShift(input.shift))
+    ) {
+        return {
+            ok: false,
+            schoolSaved: false,
+            phoneSaved: false,
+            profile: currentProfile,
+            errors: validationErrors,
+        };
+    }
+
+    const upsertStudent = deps?.upsertStudent ?? upsertStudentProfile;
+    const patchPhone = deps?.patchPhone ?? updateUserPhone;
+    const persistBoardingPoint = deps?.persistBoardingPoint ?? saveLocalBoardingPoint;
+
+    let schoolSaved = false;
+    let phoneSaved = false;
+    let workingProfile = currentProfile;
+
+    try {
+        if (changes.schoolChanged && isStudyShift(input.shift)) {
+            const savedStudent = await upsertStudent(currentProfile.id, {
+                instituteName: input.institution,
+                courseName: input.courseName,
+                shift: input.shift,
+            });
+            workingProfile = applyPersistedStudentProfile(workingProfile, savedStudent);
+            schoolSaved = true;
+        }
+
+        if (changes.boardingPointChanged) {
+            persistBoardingPoint(currentProfile.id, input.boardingPoint);
+            workingProfile = {
+                ...workingProfile,
+                boardingPoint: input.boardingPoint.trim(),
+            };
+        }
+
+        if (changes.phoneChanged) {
+            const updatedUser = await patchPhone(currentProfile.id, {
+                phone: input.phone,
+            });
+            if (typeof updatedUser.phone === "string") {
+                workingProfile = {
+                    ...workingProfile,
+                    phone: formatPhone(updatedUser.phone),
+                };
+            }
+            phoneSaved = true;
+        }
+
+        return {
+            ok: true,
+            noChanges: false,
+            schoolSaved,
+            phoneSaved,
+            profile: workingProfile,
+        };
+    } catch (error) {
+        const parsed = parseApiError(
+            error,
+            "Não foi possível salvar suas alterações. Tente novamente."
+        );
+        const globalMessage = schoolSaved
+            ? `Dados escolares salvos, mas não foi possível atualizar o telefone: ${parsed.message}`
+            : parsed.message;
+
+        return {
+            ok: false,
+            schoolSaved,
+            phoneSaved,
+            profile: workingProfile,
+            errors: {
+                ...mapStudentProfileFieldErrors(parsed.fields),
+                ...mapUserFieldErrors(parsed.fields),
+                global: globalMessage,
+            },
+        };
+    }
 }
 
 export function getLocalBoardingPoint(

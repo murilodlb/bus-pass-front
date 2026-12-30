@@ -1,3 +1,4 @@
+import { getChangedFields, normalizeCollapsedText, normalizeTrimmedText } from "@/lib/forms";
 import { HOME_STUDENT_PROFILE } from "@/lib/home";
 import { FormErrors } from "@/types/form";
 import { StudentPassProfile } from "@/types/home";
@@ -183,6 +184,74 @@ export function mapUserFieldErrors(fields: Record<string, string>): FormErrors {
         }
     }
     return mapped;
+}
+
+export function validateUserPhoneInput(phone: string): FormErrors {
+    const phoneDigits = stripDigits(phone);
+    if (phoneDigits.length < 10 || phoneDigits.length > 11) {
+        return { phone: "Informe um telefone válido com DDD." };
+    }
+    return {};
+}
+
+export function hasPhoneChanged(currentPhone: string, nextPhone: string): boolean {
+    return stripDigits(currentPhone) !== stripDigits(nextPhone);
+}
+
+export interface ProfileEditableSnapshot {
+    institution: string;
+    courseName: string;
+    shift: string;
+    phone: string;
+    boardingPoint: string;
+}
+
+export interface ProfileChangeSummary {
+    hasChanges: boolean;
+    schoolChanged: boolean;
+    phoneChanged: boolean;
+    boardingPointChanged: boolean;
+}
+
+export function toProfileSnapshot(
+    profile: UserProfile,
+    options?: { hasStudentProfile?: boolean }
+): ProfileEditableSnapshot {
+    const hasSchool = options?.hasStudentProfile ?? true;
+    return {
+        institution: hasSchool ? profile.institution : "",
+        courseName: hasSchool ? profile.courseName : "",
+        shift: hasSchool ? profile.shift : "",
+        phone: profile.phone,
+        boardingPoint: profile.boardingPoint ?? "",
+    };
+}
+
+export function computeProfileChanges(
+    initial: ProfileEditableSnapshot,
+    current: ProfileEditableSnapshot
+): ProfileChangeSummary {
+    const changed = getChangedFields(initial, current, {
+        institution: normalizeCollapsedText,
+        courseName: normalizeCollapsedText,
+        shift: normalizeTrimmedText,
+        phone: stripDigits,
+        boardingPoint: normalizeTrimmedText,
+    });
+    const changedSet = new Set(changed);
+    const schoolChanged =
+        changedSet.has("institution") ||
+        changedSet.has("courseName") ||
+        changedSet.has("shift");
+    const phoneChanged = changedSet.has("phone");
+    const boardingPointChanged = changedSet.has("boardingPoint");
+
+    return {
+        hasChanges: schoolChanged || phoneChanged || boardingPointChanged,
+        schoolChanged,
+        phoneChanged,
+        boardingPointChanged,
+    };
 }
 
 export function validateCreateUserInput(input: {

@@ -2,51 +2,49 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-    /* Cores de Marca (Amarelo) */
+    /* Cores de Marca (Amarelo Escolar) */
     --color-brand: #FACC15;
     --color-brand-medium: #EAB308;
     --color-brand-strong: #CA8A04;
     --color-brand-accent: #A16207;
-    /* Texto escuro para contraste no fundo amarelo */
     --color-brand-text: #0F172A;
 
-    /* Cores Neutras (Tema Claro padrão) */
+    /* Neutros (Tema Claro) */
     --color-neutral-primary: #F8FAFC;
     --color-neutral-primary-soft: #FFFFFF;
     --color-neutral-secondary-low: #F1F5F9;
     --color-neutral-secondary-medium: #E2E8F0;
     --color-neutral-tertiary: #CBD5E1;
 
-    /* Bordas semânticas */
+    /* Bordas e Navegação */
     --color-default: #E2E8F0;
     --color-default-medium: #CBD5E1;
+    --color-nav-card: #F1F5F9;
+    --color-nav-card-hover: #E2E8F0;
 
-    /* Superfícies de navegação (cards) */
-    --color-nav-card: #E2E8F0;
-    --color-nav-card-hover: #CBD5E1;
-
-    /* Hero da landing page (independentes de tema para legibilidade sobre a foto) */
+    /* Hero da landing page */
     --color-hero-scrim: #0F172A;
     --color-hero-fg: #FFFFFF;
     --color-hero-fg-muted: #E2E8F0;
 
-    /* Cores de Ação */
-    --color-action-delete: #4338ca;
-    --color-action-delete-strong: #3730a3;
+    /* Cores de Ação Destrutiva (Vermelho semântico) */
+    --color-action-delete: #DC2626;
+    --color-action-delete-strong: #B91C1C;
     --color-danger: #DC2626;
+    --color-danger-soft: #FEE2E2;
     --color-danger-medium: #FCA5A5;
 
     /* Cores para Status */
     --color-status-approved: #059669;
+    --color-status-approved-soft: #DCFCE7;
     --color-status-pending: #D97706;
+    --color-status-pending-soft: #FEF3C7;
     --color-status-rejected: #DC2626;
+    --color-status-rejected-soft: #FEE2E2;
 
     /* Tipografia */
     --color-heading: #0F172A;
     --color-body: #475569;
-
-    /* Fonte */
-    --font-sans: Arial, Helvetica, sans-serif;
 
     /* Bordas e Sombras */
     --radius-base: 12px;
@@ -58,30 +56,51 @@
     --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.1);
 }
 
+@theme inline {
+    --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
 @layer base {
     .dark {
-        --color-neutral-primary: #0F172A;
-        --color-neutral-primary-soft: #1E293B;
-        --color-neutral-secondary-low: #1E293B;
-        --color-neutral-secondary-medium: #334155;
-        --color-neutral-tertiary: #475569;
-        --color-default: #334155;
-        --color-default-medium: #475569;
-        --color-nav-card: #334155;
-        --color-nav-card-hover: #475569;
-        --color-danger: #EF4444;
-        --color-danger-medium: #991B1B;
-        --color-status-approved: #10B981;
-        --color-status-pending: #F59E0B;
-        --color-status-rejected: #EF4444;
+        --color-brand: #EAB308;
+        --color-brand-medium: #FACC15;
+        --color-brand-strong: #CA8A04;
         --color-brand-accent: #FACC15;
-        --color-heading: #F8FAFC;
+
+        --color-neutral-primary: #0B1220;
+        --color-neutral-primary-soft: #162033;
+        --color-neutral-secondary-low: #1E293B;
+        --color-neutral-secondary-medium: #2D3B50;
+        --color-neutral-tertiary: #475569;
+
+        --color-default: #263348;
+        --color-default-medium: #3B4C66;
+        --color-nav-card: #1E293B;
+        --color-nav-card-hover: #2D3B50;
+
+        --color-action-delete: #DC2626;
+        --color-action-delete-strong: #EF4444;
+        --color-danger: #F87171;
+        --color-danger-soft: #450A0A;
+        --color-danger-medium: #991B1B;
+
+        --color-status-approved: #34D399;
+        --color-status-approved-soft: #064E3B;
+        --color-status-pending: #FBBF24;
+        --color-status-pending-soft: #451A03;
+        --color-status-rejected: #F87171;
+        --color-status-rejected-soft: #450A0A;
+
+        --color-heading: #F1F5F9;
         --color-body: #94A3B8;
+
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+        --shadow-md: 0 4px 10px rgba(0, 0, 0, 0.4);
+        --shadow-lg: 0 10px 20px rgba(0, 0, 0, 0.45);
     }
 
     body {
-        background-color: var(--color-neutral-primary);
-        color: var(--color-heading);
+        font-family: var(--font-sans);
         @apply antialiased;
     }
 

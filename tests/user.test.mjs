@@ -31,6 +31,10 @@ const {
     mergeUserProfile,
     validateCreateUserInput,
     mapUserFieldErrors,
+    validateUserPhoneInput,
+    hasPhoneChanged,
+    toProfileSnapshot,
+    computeProfileChanges,
     toStudentPassProfile,
     applyPersistedStudentProfile,
 } = await jiti.import("../lib/user.ts");
@@ -57,6 +61,8 @@ const {
     listUsers,
     getUserById,
     createUser,
+    updateUserPhone,
+    saveProfileChanges,
     getLocalBoardingPoint,
     saveLocalBoardingPoint,
 } = await jiti.import("../services/users.ts");
@@ -578,8 +584,7 @@ test("user profile and home sync satisfy event typing, session, and terminology 
     assert.match(userPageSource, /listUsers/);
     assert.match(userPageSource, /createUser/);
     assert.match(userPageSource, /setCurrentUserId/);
-    assert.match(userPageSource, /validateStudentProfileInput/);
-    assert.match(userPageSource, /saveLocalBoardingPoint/);
+    assert.match(userPageSource, /saveProfileChanges/);
     assert.match(userPageSource, /mergeUserProfile/);
     assert.match(userPageSource, /logoutUser/);
     assert.match(userPageSource, /router\.push\("\/login"\)/);
@@ -1040,10 +1045,8 @@ test("app/user/page.tsx and app/home/page.tsx satisfy Student Profile API integr
     const homePageSource = fs.readFileSync("app/home/page.tsx", "utf8");
 
     assert.match(userPageSource, /getStudentProfile/);
-    assert.match(userPageSource, /upsertStudentProfile/);
+    assert.match(userPageSource, /saveProfileChanges/);
     assert.match(userPageSource, /parseApiError/);
-    assert.match(userPageSource, /mapStudentProfileFieldErrors/);
-    assert.match(userPageSource, /isStudyShift/);
     assert.match(userPageSource, /React\.SubmitEvent<HTMLFormElement>/);
     assert.doesNotMatch(userPageSource, /FormEvent/);
     assert.doesNotMatch(userPageSource, /universit|faculdade/i);
@@ -1090,12 +1093,14 @@ test("applyPersistedStudentProfile reconciles school fields while preserving acc
     assert.ok(submitStart !== -1 && submitEnd !== -1);
     const submitBlock = userPageSource.slice(submitStart, submitEnd);
 
-    assert.match(submitBlock, /await upsertStudentProfile/);
+    assert.match(submitBlock, /await saveProfileChanges\(/);
     assert.match(submitBlock, /if\s*\(\s*!mountedRef\.current\s*\)/);
     assert.match(submitBlock, /setIsStudentProfileIncomplete\(false\)/);
     assert.match(submitBlock, /setStudentProfileError\(null\)/);
-    assert.match(submitBlock, /applyPersistedStudentProfile\(/);
-    assert.match(submitBlock, /saveLocalBoardingPoint\(/);
+    assert.match(submitBlock, /setHasStudentProfile\(true\)/);
+    assert.match(userPageSource, /useState<boolean>\(false\)/);
+    assert.match(userPageSource, /setHasStudentProfile\(studentValue !== null\)/);
+    assert.doesNotMatch(userPageSource, /const hasStudentProfile\s*=\s*!isStudentProfileIncomplete/);
     assert.doesNotMatch(submitBlock, /updateUserProfile/);
 });
 
@@ -1299,6 +1304,390 @@ test("saveLocalBoardingPoint and getLocalBoardingPoint persist per userId and to
     assert.equal(getLocalBoardingPoint(1, broken), "");
 });
 
+test("validateUserPhoneInput and hasPhoneChanged validate 10-11 digits and compare digits only", () => {
+    assert.deepEqual(validateUserPhoneInput(""), {
+        phone: "Informe um telefone válido com DDD.",
+    });
+    assert.deepEqual(validateUserPhoneInput("   "), {
+        phone: "Informe um telefone válido com DDD.",
+    });
+    assert.deepEqual(validateUserPhoneInput("8499"), {
+        phone: "Informe um telefone válido com DDD.",
+    });
+    assert.deepEqual(validateUserPhoneInput("849111111119"), {
+        phone: "Informe um telefone válido com DDD.",
+    });
+    assert.deepEqual(validateUserPhoneInput("8432109876"), {});
+    assert.deepEqual(validateUserPhoneInput("(84) 91111-1111"), {});
+    assert.deepEqual(validateUserPhoneInput("84911111111"), {});
+
+    assert.equal(hasPhoneChanged("(84) 91111-1111", "84911111111"), false);
+    assert.equal(hasPhoneChanged("(84) 91111-1111", "(84) 92222-2222"), true);
+    assert.equal(hasPhoneChanged("(84) 91111-1111", ""), true);
+});
+
+test("updateUserPhone sends PATCH /users/{id}/phone with digits and rethrows errors", async () => {
+    const originalPatch = api.patch;
+    try {
+        let calledUrl = "";
+        let sentPayload = null;
+        const expected = {
+            id: 1,
+            name: "João Silva",
+            email: "joao@email.com",
+            phone: "84922222222",
+        };
+        api.patch = async (url, payload) => {
+            calledUrl = url;
+            sentPayload = payload;
+            return { data: expected };
+        };
+
+        const updated = await updateUserPhone(1, { phone: "(84) 92222-2222" });
+        assert.equal(calledUrl, "/users/1/phone");
+        assert.deepEqual(sentPayload, { phone: "84922222222" });
+        assert.deepEqual(updated, expected);
+
+        api.patch = async () => {
+            throw { isAxiosError: true, response: { status: 404, data: { error: "Usuário não encontrado" } } };
+        };
+        await assert.rejects(() => updateUserPhone(1, { phone: "84922222222" }));
+    } finally {
+        api.patch = originalPatch;
+    }
+});
+
+test("saveProfileChanges skips PATCH when phone is unchanged, handles partial failure, and fails fast on invalid phone", async () => {
+    const baseProfile = {
+        id: 1,
+        name: "João Silva",
+        cpf: "",
+        email: "joao@email.com",
+        phone: "(84) 91111-1111",
+        institution: "IFRN",
+        courseName: "Técnico em TI",
+        shift: "MATUTINO",
+        boardingPoint: "",
+    };
+
+    const savedStudent = {
+        id: 10,
+        userId: 1,
+        instituteName: "UFRN",
+        courseName: "Engenharia",
+        shift: "NOTURNO",
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-02T00:00:00Z",
+    };
+
+    // 1. Invalid phone fails fast before calling PUT or PATCH
+    let putCalls = 0;
+    let patchCalls = 0;
+    const invalidResult = await saveProfileChanges(
+        baseProfile,
+        {
+            institution: "UFRN",
+            courseName: "Engenharia",
+            shift: "NOTURNO",
+            phone: "8499",
+            boardingPoint: "Centro",
+        },
+        {
+            upsertStudent: async () => {
+                putCalls++;
+                return savedStudent;
+            },
+            patchPhone: async () => {
+                patchCalls++;
+                return { id: 1, name: "João Silva", email: "joao@email.com", phone: "8499" };
+            },
+            persistBoardingPoint: () => {},
+        }
+    );
+    assert.equal(putCalls, 0);
+    assert.equal(patchCalls, 0);
+    assert.equal(invalidResult.ok, false);
+    assert.equal(invalidResult.errors.phone, "Informe um telefone válido com DDD.");
+
+    // 2. Unchanged phone skips PATCH
+    putCalls = 0;
+    patchCalls = 0;
+    const unchangedResult = await saveProfileChanges(
+        baseProfile,
+        {
+            institution: "UFRN",
+            courseName: "Engenharia",
+            shift: "NOTURNO",
+            phone: "84911111111",
+            boardingPoint: "Centro",
+        },
+        {
+            upsertStudent: async () => {
+                putCalls++;
+                return savedStudent;
+            },
+            patchPhone: async () => {
+                patchCalls++;
+                return { id: 1, name: "João Silva", email: "joao@email.com", phone: "84911111111" };
+            },
+            persistBoardingPoint: () => {},
+        }
+    );
+    assert.equal(putCalls, 1);
+    assert.equal(patchCalls, 0);
+    assert.equal(unchangedResult.ok, true);
+    assert.equal(unchangedResult.profile.institution, "UFRN");
+    assert.equal(unchangedResult.profile.phone, "(84) 91111-1111");
+
+    // 3. Partial failure: PUT succeeds, PATCH fails -> school fields reconciled + clear message
+    const partialResult = await saveProfileChanges(
+        baseProfile,
+        {
+            institution: "UFRN",
+            courseName: "Engenharia",
+            shift: "NOTURNO",
+            phone: "(84) 92222-2222",
+            boardingPoint: "Centro",
+        },
+        {
+            upsertStudent: async () => savedStudent,
+            patchPhone: async () => {
+                throw {
+                    isAxiosError: true,
+                    response: {
+                        status: 400,
+                        data: {
+                            error: "Telefone inválido.",
+                            fields: { phone: "DDD não aceito." },
+                        },
+                    },
+                };
+            },
+            persistBoardingPoint: () => {},
+        }
+    );
+    assert.equal(partialResult.ok, false);
+    assert.equal(partialResult.schoolSaved, true);
+    assert.equal(partialResult.profile.institution, "UFRN");
+    assert.equal(partialResult.profile.phone, "(84) 91111-1111");
+    assert.equal(partialResult.errors.phone, "DDD não aceito.");
+    assert.match(partialResult.errors.global, /Dados escolares salvos/);
+    assert.match(partialResult.errors.global, /Telefone inválido\./);
+});
+
+test("toProfileSnapshot and computeProfileChanges detect unchanged and per-slice edits", () => {
+    const profileWithSchool = {
+        id: 1,
+        name: "João Silva",
+        cpf: "",
+        email: "joao@email.com",
+        phone: "(84) 91111-1111",
+        institution: "IFRN",
+        courseName: "Técnico em TI",
+        shift: "MATUTINO",
+        boardingPoint: "Centro",
+    };
+
+    const initial = toProfileSnapshot(profileWithSchool);
+    assert.deepEqual(
+        computeProfileChanges(initial, {
+            institution: "  IFRN  ",
+            courseName: "Técnico   em TI",
+            shift: "MATUTINO",
+            phone: "84911111111",
+            boardingPoint: "  Centro ",
+        }),
+        {
+            hasChanges: false,
+            schoolChanged: false,
+            phoneChanged: false,
+            boardingPointChanged: false,
+        }
+    );
+
+    assert.deepEqual(
+        computeProfileChanges(initial, {
+            ...initial,
+            phone: "(84) 92222-2222",
+        }),
+        {
+            hasChanges: true,
+            schoolChanged: false,
+            phoneChanged: true,
+            boardingPointChanged: false,
+        }
+    );
+
+    assert.deepEqual(
+        computeProfileChanges(initial, {
+            ...initial,
+            boardingPoint: "Praça Central",
+        }),
+        {
+            hasChanges: true,
+            schoolChanged: false,
+            phoneChanged: false,
+            boardingPointChanged: true,
+        }
+    );
+
+    const incompleteSnapshot = toProfileSnapshot(
+        {
+            ...profileWithSchool,
+            institution: "",
+            courseName: "",
+            shift: "NOTURNO",
+        },
+        { hasStudentProfile: false }
+    );
+    assert.equal(incompleteSnapshot.shift, "");
+});
+
+test("saveProfileChanges skips all calls when unchanged, skips PUT on phone-only edits, and skips HTTP on boarding-only edits", async () => {
+    const baseProfile = {
+        id: 1,
+        name: "João Silva",
+        cpf: "",
+        email: "joao@email.com",
+        phone: "(84) 91111-1111",
+        institution: "IFRN",
+        courseName: "Técnico em TI",
+        shift: "MATUTINO",
+        boardingPoint: "Centro",
+    };
+    const savedStudent = {
+        id: 10,
+        userId: 1,
+        instituteName: "IFRN",
+        courseName: "Técnico em TI",
+        shift: "MATUTINO",
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-02T00:00:00Z",
+    };
+
+    // 1. Zero changes -> zero calls
+    let putCalls = 0;
+    let patchCalls = 0;
+    let boardingCalls = 0;
+    const noOpResult = await saveProfileChanges(
+        baseProfile,
+        {
+            institution: "  IFRN  ",
+            courseName: "Técnico   em TI",
+            shift: "MATUTINO",
+            phone: "84911111111",
+            boardingPoint: " Centro ",
+        },
+        {
+            upsertStudent: async () => {
+                putCalls++;
+                return savedStudent;
+            },
+            patchPhone: async () => {
+                patchCalls++;
+                return { id: 1, name: "João Silva", email: "joao@email.com", phone: "84911111111" };
+            },
+            persistBoardingPoint: () => {
+                boardingCalls++;
+            },
+        }
+    );
+    assert.equal(putCalls, 0);
+    assert.equal(patchCalls, 0);
+    assert.equal(boardingCalls, 0);
+    assert.equal(noOpResult.ok, true);
+    assert.equal(noOpResult.noChanges, true);
+
+    // 2. Phone-only edit with incomplete school profile -> PATCH only, 0 PUTs
+    putCalls = 0;
+    patchCalls = 0;
+    boardingCalls = 0;
+    const incompleteProfile = {
+        ...baseProfile,
+        institution: "",
+        courseName: "",
+        shift: "NOTURNO",
+    };
+    const phoneOnlyResult = await saveProfileChanges(
+        incompleteProfile,
+        {
+            institution: "",
+            courseName: "",
+            shift: "",
+            phone: "(84) 93333-4444",
+            boardingPoint: "Centro",
+        },
+        {
+            hasStudentProfile: false,
+            upsertStudent: async () => {
+                putCalls++;
+                return savedStudent;
+            },
+            patchPhone: async () => {
+                patchCalls++;
+                return { id: 1, name: "João Silva", email: "joao@email.com", phone: "84933334444" };
+            },
+            persistBoardingPoint: () => {
+                boardingCalls++;
+            },
+        }
+    );
+    assert.equal(putCalls, 0);
+    assert.equal(patchCalls, 1);
+    assert.equal(boardingCalls, 0);
+    assert.equal(phoneOnlyResult.ok, true);
+    assert.equal(phoneOnlyResult.schoolSaved, false);
+    assert.equal(phoneOnlyResult.phoneSaved, true);
+    assert.equal(phoneOnlyResult.profile.phone, "(84) 93333-4444");
+
+    // 3. Boarding-point-only edit -> local storage only, 0 HTTP calls
+    putCalls = 0;
+    patchCalls = 0;
+    boardingCalls = 0;
+    const boardingOnlyResult = await saveProfileChanges(
+        baseProfile,
+        {
+            institution: "IFRN",
+            courseName: "Técnico em TI",
+            shift: "MATUTINO",
+            phone: "(84) 91111-1111",
+            boardingPoint: "Praça Central",
+        },
+        {
+            upsertStudent: async () => {
+                putCalls++;
+                return savedStudent;
+            },
+            patchPhone: async () => {
+                patchCalls++;
+                return { id: 1, name: "João Silva", email: "joao@email.com", phone: "84911111111" };
+            },
+            persistBoardingPoint: () => {
+                boardingCalls++;
+            },
+        }
+    );
+    assert.equal(putCalls, 0);
+    assert.equal(patchCalls, 0);
+    assert.equal(boardingCalls, 1);
+    assert.equal(boardingOnlyResult.ok, true);
+    assert.equal(boardingOnlyResult.profile.boardingPoint, "Praça Central");
+});
+
+test("UserProfileView disables Salvar alterações via SaveChangesButton when isDirty=false and enables when isDirty=true", () => {
+    const cleanHtml = renderToStaticMarkup(
+        React.createElement(UserProfileView, makeProfileViewProps({ isDirty: false }))
+    );
+    assert.match(cleanHtml, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Salvar alterações<\/button>/);
+    assert.ok(cleanHtml.includes("Nenhuma alteração pendente"));
+
+    const dirtyHtml = renderToStaticMarkup(
+        React.createElement(UserProfileView, makeProfileViewProps({ isDirty: true }))
+    );
+    assert.match(dirtyHtml, /<button[^>]*type="submit"(?![^>]*disabled="")[^>]*>Salvar alterações<\/button>/);
+    assert.ok(!dirtyHtml.includes("Nenhuma alteração pendente"));
+});
+
 test("toStudentPassProfile never leaks UFRN or Noite when school profile is absent", () => {
     const mergedWithoutSchool = mergeUserProfile(
         {
@@ -1392,13 +1781,47 @@ test("UserProfileView renders read-only backend user fields, omits empty CPF, an
     assert.ok(html.includes("Dados escolares ainda não cadastrados"));
     assert.match(html, /<input[^>]*id="profile-name"[^>]*disabled=""[^>]*readonly=""/i);
     assert.match(html, /<input[^>]*id="profile-email"[^>]*disabled=""[^>]*readonly=""/i);
-    assert.match(html, /<input[^>]*id="profile-phone"[^>]*disabled=""[^>]*readonly=""/i);
+    const phoneInputMatch = html.match(/<input[^>]*id="profile-phone"[^>]*>/i);
+    assert.ok(phoneInputMatch);
+    assert.doesNotMatch(phoneInputMatch[0], /\bdisabled=""/i);
+    assert.doesNotMatch(phoneInputMatch[0], /\breadonly=""/i);
+    assert.match(phoneInputMatch[0], /value="\(84\) 91111-1111"/);
     assert.ok(
         html.includes(
-            "Nome, e-mail e telefone vêm do cadastro da secretaria e ainda não podem ser editados por esta tela."
+            "Nome e e-mail vêm do cadastro da secretaria e ainda não podem ser editados por esta tela."
         )
     );
     assert.doesNotMatch(html, /id="profile-cpf"/);
+
+    const phoneErrorHtml = renderToStaticMarkup(
+        React.createElement(
+            UserProfileView,
+            makeProfileViewProps({
+                profile: backendMerged,
+                formValues: {
+                    name: backendMerged.name,
+                    email: backendMerged.email,
+                    phone: "8499",
+                    institution: backendMerged.institution,
+                    courseName: backendMerged.courseName,
+                    shift: "MATUTINO",
+                    boardingPoint: "",
+                },
+                errors: {
+                    phone: "Informe um telefone válido com DDD.",
+                },
+            })
+        )
+    );
+    assert.match(
+        phoneErrorHtml,
+        /<input[^>]*id="profile-phone"[^>]*aria-invalid="true"[^>]*aria-describedby="profile-phone-error"/
+    );
+    assert.match(phoneErrorHtml, /border-red-500/);
+    assert.match(
+        phoneErrorHtml,
+        /id="profile-phone-error"[^>]*class="[^"]*text-status-rejected dark:text-red-300[^"]*"[^>]*>Informe um telefone válido com DDD\.</
+    );
 });
 
 test("app/user/sign-up/page.tsx wires createUser (POST /users), session sync, and optional upsertStudentProfile", () => {

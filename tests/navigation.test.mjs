@@ -70,10 +70,10 @@ test("globals.css compiles --color-nav-card and --color-nav-card-hover for light
     const result = await postcss([tailwindcss()]).process(css, { from: "app/globals.css" });
     const out = result.css.toLowerCase();
 
-    assert.match(out, /--color-nav-card:\s*#e2e8f0/);
-    assert.match(out, /--color-nav-card-hover:\s*#cbd5e1/);
-    assert.match(out, /\.dark\s*\{[^}]*--color-nav-card:\s*#334155/);
-    assert.match(out, /\.dark\s*\{[^}]*--color-nav-card-hover:\s*#475569/);
+    assert.match(out, /--color-nav-card:\s*#f1f5f9/);
+    assert.match(out, /--color-nav-card-hover:\s*#e2e8f0/);
+    assert.match(out, /\.dark\s*\{[^}]*--color-nav-card:\s*#1e293b/);
+    assert.match(out, /\.dark\s*\{[^}]*--color-nav-card-hover:\s*#2d3b50/);
 });
 
 test("Sidebar toggle button stays capped at max-w-11 while closing", () => {

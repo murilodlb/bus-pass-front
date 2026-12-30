@@ -595,6 +595,44 @@ test("TripForm fixes error bindings, removes unused router/effect, and supports 
         })
     );
     assert.ok(editHtml.includes("Salvar Alterações"));
+    assert.match(editHtml, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>Salvar Alterações<\/button>/);
+    assert.ok(editHtml.includes("Nenhuma alteração pendente"));
+    assert.doesNotMatch(createHtml, /disabled=""/);
+    assert.ok(!createHtml.includes("Nenhuma alteração pendente"));
+
+    const { hasTripChanges } = TripFormModule;
+    assert.equal(typeof hasTripChanges, "function");
+    const baseTrip = {
+        id: 7,
+        origin: "Centro",
+        destination: "Campus",
+        departureTime: "2026-05-10T07:30:00",
+        type: "PREFEITURA",
+        details: undefined,
+    };
+    assert.equal(
+        hasTripChanges(baseTrip, {
+            origin: "  Centro  ",
+            destination: "Campus",
+            departureTime: "2026-05-10T07:30",
+            type: "PREFEITURA",
+            details: "",
+        }),
+        false
+    );
+    assert.equal(
+        hasTripChanges(baseTrip, {
+            origin: "Centro",
+            destination: "Macaíba",
+            departureTime: "2026-05-10T07:30",
+            type: "PREFEITURA",
+            details: "",
+        }),
+        true
+    );
+
+    const editPageSource = fs.readFileSync("app/admin/trips/[id]/edit/page.tsx", "utf8");
+    assert.match(editPageSource, /hasTripChanges/);
 });
 
 test("all /admin/trips/** pages use breadcrumbs to /admin, avoid duplicate BackButton, and avoid jargon", () => {

@@ -11,12 +11,11 @@ import { parseApiError } from "@/lib/api-errors";
 import { getCurrentUserId, setCurrentUserId } from "@/lib/session";
 import {
     applyPersistedStudentProfile,
-    isStudyShift,
-    mapStudentProfileFieldErrors,
+    computeProfileChanges,
     mapUserFieldErrors,
     mergeUserProfile,
+    toProfileSnapshot,
     validateCreateUserInput,
-    validateStudentProfileInput,
 } from "@/lib/user";
 import {
     createUser,
@@ -25,8 +24,7 @@ import {
     getUserById,
     listUsers,
     logoutUser,
-    saveLocalBoardingPoint,
-    upsertStudentProfile,
+    saveProfileChanges,
 } from "@/services/users";
 import { FormErrors } from "@/types/form";
 import { User, UserProfile } from "@/types/user";
@@ -72,6 +70,7 @@ export default function UserProfilePage(): React.JSX.Element {
         useState<CreateUserFormValues>(EMPTY_CREATE_USER_VALUES);
     const [createUserErrors, setCreateUserErrors] = useState<FormErrors>({});
     const [isCreatingUser, setIsCreatingUser] = useState<boolean>(false);
+    const [hasStudentProfile, setHasStudentProfile] = useState<boolean>(false);
     const [isStudentProfileIncomplete, setIsStudentProfileIncomplete] = useState<boolean>(false);
     const [studentProfileError, setStudentProfileError] = useState<string | null>(null);
     const [errors, setErrors] = useState<FormErrors>({});
@@ -140,6 +139,7 @@ export default function UserProfilePage(): React.JSX.Element {
                 let studentValue = null;
                 if (studentResult.status === "fulfilled") {
                     studentValue = studentResult.value;
+                    setHasStudentProfile(studentValue !== null);
                     setIsStudentProfileIncomplete(studentValue === null);
                     setStudentProfileError(null);
                 } else {
@@ -147,6 +147,7 @@ export default function UserProfilePage(): React.JSX.Element {
                         studentResult.reason,
                         "Não foi possível carregar seus dados escolares."
                     );
+                    setHasStudentProfile(false);
                     setStudentProfileError(parsed.message);
                     setIsStudentProfileIncomplete(false);
                 }
@@ -198,9 +199,11 @@ export default function UserProfilePage(): React.JSX.Element {
                 return;
             }
             if (student === null) {
+                setHasStudentProfile(false);
                 setIsStudentProfileIncomplete(true);
                 return;
             }
+            setHasStudentProfile(true);
             setIsStudentProfileIncomplete(false);
             setProfile((prev) => (prev ? applyPersistedStudentProfile(prev, student) : prev));
             setFormValues((prev) => ({
@@ -293,24 +296,17 @@ export default function UserProfilePage(): React.JSX.Element {
         setErrors((prev) => ({ ...prev, [field]: undefined, global: undefined }));
     };
 
+    const profileChanges = profile
+        ? computeProfileChanges(
+              toProfileSnapshot(profile, { hasStudentProfile }),
+              formValues
+          )
+        : null;
+    const isDirty = Boolean(profileChanges?.hasChanges);
+
     const handleSubmit = async (event: React.SubmitEvent<HTMLFormElement>): Promise<void> => {
         event.preventDefault();
-        if (!profile || savingRef.current) {
-            return;
-        }
-
-        const validationErrors = validateStudentProfileInput({
-            instituteName: formValues.institution,
-            courseName: formValues.courseName,
-            shift: formValues.shift,
-        });
-        if (Object.keys(validationErrors).length > 0) {
-            setErrors(validationErrors);
-            setSaveSuccess(false);
-            return;
-        }
-
-        if (!isStudyShift(formValues.shift)) {
+        if (!profile || savingRef.current || !profileChanges?.hasChanges) {
             return;
         }
 
@@ -320,37 +316,47 @@ export default function UserProfilePage(): React.JSX.Element {
         setErrors({});
 
         try {
-            const savedStudent = await upsertStudentProfile(profile.id, {
-                instituteName: formValues.institution,
-                courseName: formValues.courseName,
-                shift: formValues.shift,
-            });
-            if (!mountedRef.current) {
-                return;
-            }
-            saveLocalBoardingPoint(profile.id, formValues.boardingPoint);
-            const updatedProfile: UserProfile = {
-                ...applyPersistedStudentProfile(profile, savedStudent),
-                boardingPoint: formValues.boardingPoint.trim(),
-            };
-            setIsStudentProfileIncomplete(false);
-            setStudentProfileError(null);
-            setProfile(updatedProfile);
-            setFormValues(toFormValues(updatedProfile, true));
-            setSaveSuccess(true);
-        } catch (error) {
-            if (!mountedRef.current) {
-                return;
-            }
-            const parsed = parseApiError(
-                error,
-                "Não foi possível salvar suas alterações. Tente novamente."
+            const result = await saveProfileChanges(
+                profile,
+                {
+                    institution: formValues.institution,
+                    courseName: formValues.courseName,
+                    shift: formValues.shift,
+                    phone: formValues.phone,
+                    boardingPoint: formValues.boardingPoint,
+                },
+                { hasStudentProfile }
             );
-            const fieldErrors = mapStudentProfileFieldErrors(parsed.fields);
-            setErrors({
-                ...fieldErrors,
-                global: parsed.message,
-            });
+            if (!mountedRef.current) {
+                return;
+            }
+
+            const nextHasStudentProfile = hasStudentProfile || result.schoolSaved;
+            if (result.schoolSaved) {
+                setHasStudentProfile(true);
+                setIsStudentProfileIncomplete(false);
+                setStudentProfileError(null);
+            }
+            if (result.ok) {
+                if (result.noChanges) {
+                    return;
+                }
+                setProfile(result.profile);
+                setFormValues(toFormValues(result.profile, nextHasStudentProfile));
+                setSaveSuccess(true);
+            } else {
+                setProfile(result.profile);
+                if (result.schoolSaved) {
+                    setFormValues((prev) => ({
+                        ...prev,
+                        institution: result.profile.institution,
+                        courseName: result.profile.courseName,
+                        shift: result.profile.shift,
+                        boardingPoint: result.profile.boardingPoint ?? "",
+                    }));
+                }
+                setErrors(result.errors);
+            }
         } finally {
             savingRef.current = false;
             if (mountedRef.current) {
@@ -394,6 +400,7 @@ export default function UserProfilePage(): React.JSX.Element {
             isStudentProfileIncomplete={isStudentProfileIncomplete}
             studentProfileError={studentProfileError}
             errors={errors}
+            isDirty={isDirty}
             isSaving={isSaving}
             saveSuccess={saveSuccess}
             isLoggingOut={isLoggingOut}

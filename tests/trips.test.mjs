@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createTestJiti, renderWithNavigation } from "./helpers/render.mjs";
 
 const jiti = createTestJiti(import.meta.url);
@@ -12,6 +14,9 @@ const TripsGridModule = await jiti.import("../components/TripsGrid.tsx");
 const TripsGrid = TripsGridModule.default ?? TripsGridModule;
 const TripDetailsModule = await jiti.import("../components/TripDetails.tsx");
 const TripDetails = TripDetailsModule.default ?? TripDetailsModule;
+const SearchInputModule = await jiti.import("../components/SearchInput.tsx");
+const SearchInput = SearchInputModule.default ?? SearchInputModule;
+const { normalizeSearchQuery } = SearchInputModule;
 const apiModule = await jiti.import("../services/api.ts");
 const api = apiModule.default ?? apiModule;
 const {
@@ -173,4 +178,42 @@ test("services/trips CRUD methods call expected Axios endpoints, return data, an
         api.delete = origDelete;
         console.error = origConsoleError;
     }
+});
+
+test("normalizeSearchQuery trims outer whitespace and handles empty queries", () => {
+    assert.equal(normalizeSearchQuery("  Natal  "), "Natal");
+    assert.equal(normalizeSearchQuery("   "), "");
+    assert.equal(normalizeSearchQuery("Parnamirim"), "Parnamirim");
+});
+
+test("SearchInput renders semantic form with submit button, no required attribute, and Enter-to-search contracts", () => {
+    const html = renderToStaticMarkup(
+        React.createElement(SearchInput, {
+            type: "viagens",
+            onSearch: () => {},
+        })
+    );
+
+    assert.match(html, /<form[^>]*noValidate=""/i);
+    assert.match(
+        html,
+        /<input[^>]*type="search"[^>]*id="search"[^>]*placeholder="Pesquisar viagens"[^>]*value=""/
+    );
+    assert.match(html, /<input[^>]*id="search"[^>]*class="[^"]*\bpe-24\b/);
+    assert.doesNotMatch(html, /\brequired=""/);
+    assert.match(html, /<button[^>]*type="submit"[^>]*>Pesquisar<\/button>/);
+    assert.doesNotMatch(html, /type="button"/);
+
+    const source = fs.readFileSync("components/SearchInput.tsx", "utf8");
+    assert.match(source, /React\.SubmitEvent<HTMLFormElement>/);
+    assert.doesNotMatch(source, /FormEvent/);
+    assert.match(source, /event\.preventDefault\(\)/);
+    assert.match(source, /onSearch\(normalizeSearchQuery\(text\)\)/);
+    assert.doesNotMatch(source, /\brequired\b/);
+    assert.doesNotMatch(source, /:\s*any\b|\bas\s+any\b/);
+
+    const onChangeIndex = source.indexOf("onChange=");
+    assert.ok(onChangeIndex !== -1);
+    const onChangeSnippet = source.slice(onChangeIndex, onChangeIndex + 120);
+    assert.doesNotMatch(onChangeSnippet, /onSearch\(/);
 });

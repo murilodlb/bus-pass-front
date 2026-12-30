@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import LoadingSpinner from "@/components/LoadingSpinner";
+import SaveChangesButton from "@/components/SaveChangesButton";
 import {
     SHIFT_OPTION_LABELS,
     SHIFT_SELECT_OPTIONS,
@@ -50,6 +51,7 @@ export interface UserProfileViewProps {
     isStudentProfileIncomplete?: boolean;
     studentProfileError?: string | null;
     errors: FormErrors;
+    isDirty?: boolean;
     isSaving: boolean;
     saveSuccess: boolean;
     isLoggingOut: boolean;
@@ -78,6 +80,7 @@ export function UserProfileView({
     isStudentProfileIncomplete = false,
     studentProfileError = null,
     errors,
+    isDirty = true,
     isSaving,
     saveSuccess,
     isLoggingOut,
@@ -458,7 +461,7 @@ export function UserProfileView({
 
                     {isAccountReadOnly && (
                         <p className="text-xs text-body">
-                            Nome, e-mail e telefone vêm do cadastro da secretaria e ainda não podem ser editados por esta tela.
+                            Nome e e-mail vêm do cadastro da secretaria e ainda não podem ser editados por esta tela.
                         </p>
                     )}
 
@@ -566,8 +569,7 @@ export function UserProfileView({
                                 type="tel"
                                 inputMode="numeric"
                                 autoComplete="tel"
-                                disabled={isBusy || isAccountReadOnly}
-                                readOnly={isAccountReadOnly}
+                                disabled={isBusy}
                                 placeholder="(00) 00000-0000"
                                 value={formValues.phone}
                                 aria-invalid={Boolean(errors.phone)}
@@ -575,14 +577,10 @@ export function UserProfileView({
                                 onChange={(event) =>
                                     onFieldChange("phone", formatPhone(event.target.value))
                                 }
-                                className={`block min-h-11 w-full rounded-base border px-3 py-2.5 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed ${
-                                    isAccountReadOnly
-                                        ? "border-default bg-neutral-secondary-medium text-body opacity-80"
-                                        : `bg-neutral-secondary-low text-heading placeholder:text-body disabled:opacity-60 ${
-                                              errors.phone
-                                                  ? "border-red-500 focus:border-red-500"
-                                                  : "border-default-medium focus:border-brand"
-                                          }`
+                                className={`block min-h-11 w-full rounded-base border bg-neutral-secondary-low px-3 py-2.5 text-sm text-heading shadow-xs placeholder:text-body focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                                    errors.phone
+                                        ? "border-red-500 focus:border-red-500"
+                                        : "border-default-medium focus:border-brand"
                                 }`}
                             />
                             {errors.phone && (
@@ -713,13 +711,11 @@ export function UserProfileView({
                     </div>
 
                     <div className="flex justify-end pt-2">
-                        <button
-                            type="submit"
+                        <SaveChangesButton
+                            isDirty={isDirty}
+                            isSubmitting={isSaving}
                             disabled={isBusy}
-                            className="inline-flex min-h-11 items-center justify-center rounded-base border border-transparent bg-brand px-5 py-2.5 text-sm font-semibold text-brand-text shadow-xs transition-colors hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-medium disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            {isSaving ? "Salvando..." : "Salvar alterações"}
-                        </button>
+                        />
                     </div>
                 </form>
             </section>
