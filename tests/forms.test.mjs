@@ -73,7 +73,7 @@ test("SaveChangesButton enforces disabled state and accessible hint when clean, 
     const describedByMatch = cleanHtml.match(/aria-describedby="([^"]+)"/);
     assert.ok(describedByMatch);
     assert.ok(cleanHtml.includes(`id="${describedByMatch[1]}"`));
-    assert.ok(cleanHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(cleanHtml.includes("Nenhuma alteração realizada"));
     assert.ok(cleanHtml.includes("Salvar alterações"));
 
     const dirtyHtml = renderToStaticMarkup(
@@ -84,7 +84,7 @@ test("SaveChangesButton enforces disabled state and accessible hint when clean, 
     );
     assert.doesNotMatch(dirtyHtml, /disabled=""/);
     assert.doesNotMatch(dirtyHtml, /aria-describedby=/);
-    assert.ok(!dirtyHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(!dirtyHtml.includes("Nenhuma alteração realizada"));
 
     const createHtml = renderToStaticMarkup(
         React.createElement(SaveChangesButton, {
@@ -96,7 +96,7 @@ test("SaveChangesButton enforces disabled state and accessible hint when clean, 
     );
     assert.doesNotMatch(createHtml, /disabled=""/);
     assert.ok(createHtml.includes("Cadastrar Viagem"));
-    assert.ok(!createHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(!createHtml.includes("Nenhuma alteração realizada"));
 
     const submittingHtml = renderToStaticMarkup(
         React.createElement(SaveChangesButton, {
@@ -106,5 +106,5 @@ test("SaveChangesButton enforces disabled state and accessible hint when clean, 
     );
     assert.match(submittingHtml, /<button[^>]*type="submit"[^>]*disabled=""/);
     assert.ok(submittingHtml.includes("Salvando..."));
-    assert.ok(!submittingHtml.includes("Nenhuma alteração pendente"));
+    assert.ok(!submittingHtml.includes("Nenhuma alteração realizada"));
 });
